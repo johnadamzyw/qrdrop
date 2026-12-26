@@ -84,12 +84,44 @@ enum MenuBarIcon {
     }
 }
 
+extension Notification.Name {
+    static let qrdropActivateExisting = Notification.Name("com.qrdrop.app.activateExisting")
+}
+
+@main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let shared = AppDelegate()
+
+    static func main() {
+        // Enforce single instance before spinning up UI or status item.
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let currentPID = ProcessInfo.processInfo.processIdentifier
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != currentPID && !$0.isTerminated }
+            if let existing = others.first {
+                existing.activate(options: [.activateIgnoringOtherApps])
+                DistributedNotificationCenter.default().postNotificationName(
+                    .qrdropActivateExisting,
+                    object: bundleID,
+                    userInfo: nil,
+                    deliverImmediately: true
+                )
+                return
+            }
+        }
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.delegate = shared
+        app.run()
+    }
+
     private let shareState = ShareState()
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var isPresentingFilePicker = false
+    private var activateObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -112,9 +144,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             )
         )
+
+        activateObserver = DistributedNotificationCenter.default().addObserver(
+            forName: .qrdropActivateExisting,
+            object: Bundle.main.bundleIdentifier,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.showPopover()
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPopover()
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let observer = activateObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            activateObserver = nil
+        }
         shareState.stopSharing()
     }
 
@@ -167,17 +218,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         DispatchQueue.main.async { [weak self] in
             self?.showPopover()
-        }
-    }
-}
-
-@main
-struct QRDropApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-
-    var body: some Scene {
-        Settings {
-            EmptyView()
         }
     }
 }
