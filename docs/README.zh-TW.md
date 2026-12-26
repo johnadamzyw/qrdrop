@@ -27,7 +27,7 @@
 ---
 
 <p align="center">
-  <img src="../assets/screenshots-overview.png" width="760" alt="QRDrop 發送模式與接收模式介面預覽" />
+  <img src="../assets/screenshots-overview-zh-TW.png" width="760" alt="QRDrop 發送模式與接收模式介面預覽" />
 </p>
 
 ## 簡介

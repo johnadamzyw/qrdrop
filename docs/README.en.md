@@ -27,7 +27,7 @@
 ---
 
 <p align="center">
-  <img src="../assets/screenshots-overview.png" width="760" alt="QRDrop Send and Receive Mode Preview" />
+  <img src="../assets/screenshots-overview-en.png" width="760" alt="QRDrop Send and Receive Mode Preview" />
 </p>
 
 ## Overview

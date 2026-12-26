@@ -27,7 +27,7 @@
 ---
 
 <p align="center">
-  <img src="../assets/screenshots-overview.png" width="760" alt="QRDrop 送信・受信モード プレビュー" />
+  <img src="../assets/screenshots-overview-ja.png" width="760" alt="QRDrop 送信・受信モード プレビュー" />
 </p>
 
 ## 概要

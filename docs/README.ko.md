@@ -27,7 +27,7 @@
 ---
 
 <p align="center">
-  <img src="../assets/screenshots-overview.png" width="760" alt="QRDrop 보내기 및 받기 모드 미리보기" />
+  <img src="../assets/screenshots-overview-ko.png" width="760" alt="QRDrop 보내기 및 받기 모드 미리보기" />
 </p>
 
 ## 소개

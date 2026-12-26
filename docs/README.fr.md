@@ -27,7 +27,7 @@
 ---
 
 <p align="center">
-  <img src="../assets/screenshots-overview.png" width="760" alt="Aperçu de QRDrop en modes Envoyer et Recevoir" />
+  <img src="../assets/screenshots-overview-fr.png" width="760" alt="Aperçu de QRDrop en modes Envoyer et Recevoir" />
 </p>
 
 ## Présentation
