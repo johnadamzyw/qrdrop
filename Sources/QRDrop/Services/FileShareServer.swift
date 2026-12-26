@@ -6,6 +6,12 @@ enum FileShareServerEvent: Sendable {
     case downloadStarted
     case bytesTransferred(Int64)
     case downloadFinished
+    case fileReceived(url: URL, name: String, size: Int64)
+}
+
+enum ServerMode: Sendable {
+    case send(SharedItem)
+    case receive(directoryURL: URL)
 }
 
 enum ContentDisposition {
@@ -145,6 +151,18 @@ private struct ParsedHTTPRequest: Sendable {
         return rawTarget
     }
 
+    func queryParameter(_ key: String) -> String? {
+        guard let queryIndex = rawTarget.firstIndex(of: "?") else { return nil }
+        let query = rawTarget[rawTarget.index(after: queryIndex)...]
+        for pair in query.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let first = parts.first, String(first) == key else { continue }
+            guard parts.count == 2 else { return "" }
+            return String(parts[1]).removingPercentEncoding ?? String(parts[1])
+        }
+        return nil
+    }
+
     func header(_ lowercasedName: String) -> String? {
         headers[lowercasedName]
     }
@@ -185,19 +203,28 @@ actor FileShareServer {
     private let queue = DispatchQueue(label: "qrdrop.http.server", qos: .userInitiated, attributes: .concurrent)
     private var listener: NWListener?
     private let registry = ActiveConnectionRegistry()
-    private var currentItem: SharedItem?
+    private var currentMode: ServerMode?
     private var currentToken: String?
     private var eventHandler: (@Sendable (FileShareServerEvent) -> Void)?
 
-    /// Start listening on `0.0.0.0:0` and return the actual OS-assigned port.
+    /// Convenience wrapper for send mode (keeps existing callers and tests compatible).
     func start(
         item: SharedItem,
         token: String,
         onEvent: @escaping @Sendable (FileShareServerEvent) -> Void = { _ in }
     ) async throws -> UInt16 {
+        try await start(mode: .send(item), token: token, onEvent: onEvent)
+    }
+
+    /// Start listening on `0.0.0.0:0` in either send or receive mode and return the actual OS-assigned port.
+    func start(
+        mode: ServerMode,
+        token: String,
+        onEvent: @escaping @Sendable (FileShareServerEvent) -> Void = { _ in }
+    ) async throws -> UInt16 {
         stop()
 
-        self.currentItem = item
+        self.currentMode = mode
         self.currentToken = token
         self.eventHandler = onEvent
 
@@ -265,13 +292,13 @@ actor FileShareServer {
         listener?.cancel()
         listener = nil
         registry.cancelAll()
-        currentItem = nil
+        currentMode = nil
         currentToken = nil
         eventHandler = nil
     }
 
     private func acceptConnection(_ connection: NWConnection) {
-        guard let item = currentItem, let token = currentToken else {
+        guard let mode = currentMode, let token = currentToken else {
             connection.cancel()
             return
         }
@@ -289,13 +316,14 @@ actor FileShareServer {
 
             do {
                 try await Self.waitForReady(connection, on: queue)
-                guard let request = try await Self.readHTTPRequest(from: connection) else {
+                guard let (request, initialBody) = try await Self.readHTTPRequest(from: connection) else {
                     return
                 }
                 try await Self.handleRequest(
                     request,
+                    initialBody: initialBody,
                     connection: connection,
-                    item: item,
+                    mode: mode,
                     token: token,
                     onEvent: onEvent
                 )
@@ -318,28 +346,19 @@ actor FileShareServer {
 
     private static func handleRequest(
         _ request: ParsedHTTPRequest,
+        initialBody: Data,
         connection: NWConnection,
-        item: SharedItem,
+        mode: ServerMode,
         token: String,
         onEvent: @escaping @Sendable (FileShareServerEvent) -> Void
     ) async throws {
         let method = request.method.uppercased()
-        guard method == "GET" || method == "HEAD" else {
-            try await sendSimpleResponse(
-                connection: connection,
-                statusCode: 405,
-                reason: "Method Not Allowed",
-                body: Data("Method Not Allowed\n".utf8),
-                isHead: method == "HEAD"
-            )
-            return
-        }
         let isHead = (method == "HEAD")
 
         let rawPath = request.rawPath
         let basePrefix = "/s/\(token)"
 
-        if rawPath == basePrefix {
+        if rawPath == basePrefix && (method == "GET" || method == "HEAD") {
             let head = buildHeader(
                 statusCode: 302,
                 reason: "Found",
@@ -365,19 +384,83 @@ actor FileShareServer {
 
         let subPath = String(rawPath.dropFirst(basePrefix.count + 1))
 
-        // Catch explicit traversal attempts right away.
-        if subPath == ".." || subPath.hasPrefix("../") {
-            try await sendSimpleResponse(
-                connection: connection,
-                statusCode: 403,
-                reason: "Forbidden",
-                body: Data("403 Forbidden\n".utf8),
-                isHead: isHead
-            )
+        switch mode {
+        case .receive(let directoryURL):
+            if subPath.isEmpty || subPath == "index.html" {
+                guard method == "GET" || method == "HEAD" else {
+                    try await sendSimpleResponse(
+                        connection: connection,
+                        statusCode: 405,
+                        reason: "Method Not Allowed",
+                        body: Data("Method Not Allowed\n".utf8),
+                        isHead: false
+                    )
+                    return
+                }
+                onEvent(.pageVisited)
+                let html = UploadPageHTML.render(token: token)
+                try await sendSimpleResponse(
+                    connection: connection,
+                    statusCode: 200,
+                    reason: "OK",
+                    contentType: "text/html; charset=utf-8",
+                    body: Data(html.utf8),
+                    isHead: isHead
+                )
+            } else if subPath == "upload" {
+                guard method == "POST" else {
+                    try await sendSimpleResponse(
+                        connection: connection,
+                        statusCode: 405,
+                        reason: "Method Not Allowed",
+                        body: Data("Method Not Allowed\n".utf8),
+                        isHead: isHead
+                    )
+                    return
+                }
+                try await handleUpload(
+                    request: request,
+                    initialBody: initialBody,
+                    directoryURL: directoryURL,
+                    connection: connection,
+                    onEvent: onEvent
+                )
+            } else {
+                try await sendSimpleResponse(
+                    connection: connection,
+                    statusCode: 404,
+                    reason: "Not Found",
+                    body: Data("404 Not Found\n".utf8),
+                    isHead: isHead
+                )
+            }
             return
-        }
 
-        switch item {
+        case .send(let item):
+            guard method == "GET" || method == "HEAD" else {
+                try await sendSimpleResponse(
+                    connection: connection,
+                    statusCode: 405,
+                    reason: "Method Not Allowed",
+                    body: Data("Method Not Allowed\n".utf8),
+                    isHead: false
+                )
+                return
+            }
+
+            // Catch explicit traversal attempts right away.
+            if subPath == ".." || subPath.hasPrefix("../") {
+                try await sendSimpleResponse(
+                    connection: connection,
+                    statusCode: 403,
+                    reason: "Forbidden",
+                    body: Data("403 Forbidden\n".utf8),
+                    isHead: isHead
+                )
+                return
+            }
+
+            switch item {
         case .file(let fileURL, let filename, _):
             if subPath.isEmpty || subPath == "index.html" {
                 onEvent(.pageVisited)
@@ -500,9 +583,254 @@ actor FileShareServer {
                 }
             }
         }
+        }
     }
 
-    // MARK: - Streaming File Transfer (128 KB chunks + HTTP Range)
+    // MARK: - Streaming File Upload (Receive Mode)
+
+    private static func handleUpload(
+        request: ParsedHTTPRequest,
+        initialBody: Data,
+        directoryURL: URL,
+        connection: NWConnection,
+        onEvent: @escaping @Sendable (FileShareServerEvent) -> Void
+    ) async throws {
+        let rawFilename = extractUploadFilename(from: request)
+
+        let isChunked = request.header("transfer-encoding")?.lowercased().contains("chunked") == true
+        let expectedLength: Int64?
+        if isChunked {
+            expectedLength = nil
+        } else if let lengthHeader = request.header("content-length"),
+                  let parsed = Int64(lengthHeader),
+                  parsed >= 0 {
+            expectedLength = parsed
+        } else {
+            try await sendJSONResponse(
+                connection: connection,
+                statusCode: 411,
+                reason: "Length Required",
+                object: ["ok": false, "error": "缺少有效的 Content-Length 请求头"]
+            )
+            return
+        }
+
+        let writer: StreamingUploadSession
+        do {
+            writer = try StreamingUploadSession(directoryURL: directoryURL, rawFilename: rawFilename)
+        } catch let err as UploadWriteError {
+            try await sendJSONResponse(
+                connection: connection,
+                statusCode: err.httpStatusCode,
+                reason: err.httpReason,
+                object: ["ok": false, "error": err.message]
+            )
+            return
+        } catch {
+            try await sendJSONResponse(
+                connection: connection,
+                statusCode: 500,
+                reason: "Internal Server Error",
+                object: ["ok": false, "error": error.localizedDescription]
+            )
+            return
+        }
+
+        // Abort automatically cleans up the hidden `.part` file if we exit before `finish()`.
+        defer { writer.abort() }
+
+        onEvent(.downloadStarted)
+        defer { onEvent(.downloadFinished) }
+
+        if request.header("expect")?.lowercased() == "100-continue" {
+            try await send(Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), on: connection)
+        }
+
+        do {
+            if isChunked {
+                try await streamChunkedBody(
+                    initialBody: initialBody,
+                    connection: connection,
+                    writer: writer,
+                    onEvent: onEvent
+                )
+            } else if let totalLength = expectedLength {
+                try await streamFixedLengthBody(
+                    initialBody: initialBody,
+                    expectedLength: totalLength,
+                    connection: connection,
+                    writer: writer,
+                    onEvent: onEvent
+                )
+            }
+        } catch let err as UploadWriteError {
+            writer.abort()
+            try? await sendJSONResponse(
+                connection: connection,
+                statusCode: err.httpStatusCode,
+                reason: err.httpReason,
+                object: ["ok": false, "error": err.message]
+            )
+            return
+        } catch {
+            // Client disconnected or stream truncated mid-upload: discard `.part` cleanly.
+            writer.abort()
+            return
+        }
+
+        do {
+            let result = try writer.finish()
+            onEvent(.fileReceived(url: result.url, name: result.savedName, size: result.bytes))
+            try await sendJSONResponse(
+                connection: connection,
+                statusCode: 200,
+                reason: "OK",
+                object: [
+                    "ok": true,
+                    "savedName": result.savedName,
+                    "bytes": result.bytes
+                ]
+            )
+        } catch let err as UploadWriteError {
+            writer.abort()
+            try? await sendJSONResponse(
+                connection: connection,
+                statusCode: err.httpStatusCode,
+                reason: err.httpReason,
+                object: ["ok": false, "error": err.message]
+            )
+        } catch {
+            writer.abort()
+            try? await sendJSONResponse(
+                connection: connection,
+                statusCode: 500,
+                reason: "Internal Server Error",
+                object: ["ok": false, "error": error.localizedDescription]
+            )
+        }
+    }
+
+    private static func extractUploadFilename(from request: ParsedHTTPRequest) -> String {
+        if let headerName = request.header("x-file-name"), !headerName.isEmpty {
+            return headerName.removingPercentEncoding ?? headerName
+        }
+        if let queryName = request.queryParameter("filename"), !queryName.isEmpty {
+            return queryName
+        }
+        return ""
+    }
+
+    private static func streamFixedLengthBody(
+        initialBody: Data,
+        expectedLength: Int64,
+        connection: NWConnection,
+        writer: StreamingUploadSession,
+        onEvent: @escaping @Sendable (FileShareServerEvent) -> Void
+    ) async throws {
+        var remaining = expectedLength
+
+        if remaining > 0 && !initialBody.isEmpty {
+            let take = Int(min(Int64(initialBody.count), remaining))
+            let slice = initialBody.prefix(take)
+            try autoreleasepool {
+                try writer.append(Data(slice))
+            }
+            remaining -= Int64(take)
+            onEvent(.bytesTransferred(Int64(take)))
+        }
+
+        while remaining > 0 {
+            try Task.checkCancellation()
+            let readCap = Int(min(Int64(chunkSize), remaining))
+            guard let chunk = try await receive(on: connection, maxLength: readCap), !chunk.isEmpty else {
+                // Premature EOF before Content-Length completed.
+                throw CancellationError()
+            }
+            try autoreleasepool {
+                try writer.append(chunk)
+            }
+            let count = Int64(chunk.count)
+            remaining -= count
+            onEvent(.bytesTransferred(count))
+        }
+    }
+
+    private static func streamChunkedBody(
+        initialBody: Data,
+        connection: NWConnection,
+        writer: StreamingUploadSession,
+        onEvent: @escaping @Sendable (FileShareServerEvent) -> Void
+    ) async throws {
+        let crlf = Data("\r\n".utf8)
+        var buffer = initialBody
+
+        func ensureAvailable(_ minBytes: Int) async throws {
+            while buffer.count < minBytes {
+                try Task.checkCancellation()
+                guard let more = try await receive(on: connection, maxLength: chunkSize), !more.isEmpty else {
+                    throw CancellationError()
+                }
+                buffer.append(more)
+            }
+        }
+
+        while true {
+            // Read chunk-size line terminated by CRLF.
+            var lineRange: Range<Data.Index>?
+            while true {
+                if let found = buffer.range(of: crlf) {
+                    lineRange = found
+                    break
+                }
+                if buffer.count > 4096 {
+                    throw UploadWriteError.ioError("分块传输头格式无效")
+                }
+                try Task.checkCancellation()
+                guard let more = try await receive(on: connection, maxLength: chunkSize), !more.isEmpty else {
+                    throw CancellationError()
+                }
+                buffer.append(more)
+            }
+
+            guard let foundRange = lineRange else { throw CancellationError() }
+            let sizeLine = String(data: buffer[..<foundRange.lowerBound], encoding: .ascii)?
+                .split(separator: ";", maxSplits: 1).first?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            buffer.removeSubrange(buffer.startIndex..<foundRange.upperBound)
+
+            guard let chunkLength = Int(sizeLine, radix: 16), chunkLength >= 0 else {
+                throw UploadWriteError.ioError("分块大小无效")
+            }
+
+            if chunkLength == 0 {
+                // Consume trailing CRLF cleanly (best-effort).
+                break
+            }
+
+            var remaining = chunkLength
+            while remaining > 0 {
+                if buffer.isEmpty {
+                    try Task.checkCancellation()
+                    guard let more = try await receive(on: connection, maxLength: chunkSize), !more.isEmpty else {
+                        throw CancellationError()
+                    }
+                    buffer.append(more)
+                }
+                let take = min(remaining, buffer.count)
+                let chunk = buffer.prefix(take)
+                try autoreleasepool {
+                    try writer.append(Data(chunk))
+                }
+                buffer.removeFirst(take)
+                remaining -= take
+                onEvent(.bytesTransferred(Int64(take)))
+            }
+
+            // Consume trailing CRLF after chunk payload.
+            try await ensureAvailable(2)
+            buffer.removeFirst(2)
+        }
+    }
 
     private static func streamFile(
         at fileURL: URL,
@@ -671,6 +999,24 @@ actor FileShareServer {
         }
     }
 
+    private static func sendJSONResponse(
+        connection: NWConnection,
+        statusCode: Int,
+        reason: String,
+        object: [String: Any]
+    ) async throws {
+        let body = (try? JSONSerialization.data(withJSONObject: object, options: []))
+            ?? Data("{\"ok\":false,\"error\":\"JSON serialization error\"}".utf8)
+        try await sendSimpleResponse(
+            connection: connection,
+            statusCode: statusCode,
+            reason: reason,
+            contentType: "application/json; charset=utf-8",
+            body: body,
+            isHead: false
+        )
+    }
+
     private static func buildHeader(
         statusCode: Int,
         reason: String,
@@ -715,7 +1061,7 @@ actor FileShareServer {
         }
     }
 
-    private static func readHTTPRequest(from connection: NWConnection) async throws -> ParsedHTTPRequest? {
+    private static func readHTTPRequest(from connection: NWConnection) async throws -> (ParsedHTTPRequest, Data)? {
         var buffer = Data()
         let delimiter = Data("\r\n\r\n".utf8)
 
@@ -727,11 +1073,15 @@ actor FileShareServer {
             buffer.append(chunk)
             if let range = buffer.range(of: delimiter) {
                 let headerData = buffer[..<range.lowerBound]
+                let initialBody = Data(buffer[range.upperBound...])
                 guard let headerText = String(data: headerData, encoding: .utf8)
                         ?? String(data: headerData, encoding: .isoLatin1) else {
                     return nil
                 }
-                return parseHeaderText(headerText)
+                guard let parsed = parseHeaderText(headerText) else {
+                    return nil
+                }
+                return (parsed, initialBody)
             }
         }
         return nil

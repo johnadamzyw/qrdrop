@@ -3,6 +3,25 @@ import Combine
 import Foundation
 import Security
 
+enum TransferMode: String, CaseIterable, Identifiable, Sendable {
+    case send = "发送文件"
+    case receive = "接收文件"
+
+    var id: String { rawValue }
+}
+
+struct ReceivedFileEntry: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let url: URL
+    let name: String
+    let size: Int64
+    let receivedAt: Date
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+}
+
 struct SharedFileEntry: Identifiable, Hashable, Sendable {
     let relativePath: String
     let size: Int64
@@ -66,7 +85,10 @@ enum SharedItem: Equatable, Sendable {
 final class ShareState: ObservableObject {
     static let idleTimeoutSeconds: TimeInterval = 10 * 60
 
+    @Published private(set) var mode: TransferMode = .send
     @Published private(set) var sharedItem: SharedItem?
+    @Published private(set) var receiveDirectoryURL: URL
+    @Published private(set) var receivedFiles: [ReceivedFileEntry] = []
     @Published private(set) var token: String = ""
     @Published private(set) var port: UInt16 = 0
     @Published private(set) var isRunning: Bool = false
@@ -86,6 +108,7 @@ final class ShareState: ObservableObject {
     }
 
     private static let autoCloseKey = "QRDrop.autoCloseOnIdle"
+    private static let receiveDirKey = "QRDrop.receiveDirectoryPath"
     private let server = FileShareServer()
     private var sleepActivity: NSObjectProtocol?
     private var idleTimer: Timer?
@@ -97,6 +120,14 @@ final class ShareState: ObservableObject {
             self.autoCloseOnIdle = true
         } else {
             self.autoCloseOnIdle = UserDefaults.standard.bool(forKey: Self.autoCloseKey)
+        }
+
+        if let savedPath = UserDefaults.standard.string(forKey: Self.receiveDirKey), !savedPath.isEmpty {
+            self.receiveDirectoryURL = URL(fileURLWithPath: savedPath, isDirectory: true)
+        } else {
+            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+            self.receiveDirectoryURL = downloads.appendingPathComponent("QRDrop", isDirectory: true)
         }
 
         refreshInterfaces()
@@ -133,16 +164,80 @@ final class ShareState: ObservableObject {
 
     var statusText: String {
         if !isRunning {
-            return didAutoStopForIdle ? "已因空闲自动关闭" : "未在分享"
+            if didAutoStopForIdle {
+                return "已因空闲自动关闭"
+            }
+            return mode == .receive ? "接收已停止" : "未在分享"
         }
         if activeDownloads > 0 {
-            return "正在传输 (\(activeDownloads))"
+            return mode == .receive ? "正在接收 (\(activeDownloads))" : "正在传输 (\(activeDownloads))"
         }
-        return "等待扫码"
+        return mode == .receive ? "等待上传" : "等待扫码"
     }
 
     var formattedTransferredBytes: String {
         ByteCountFormatter.string(fromByteCount: totalBytesTransferred, countStyle: .file)
+    }
+
+    var displayReceiveDirectoryPath: String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = receiveDirectoryURL.path
+        if path.hasPrefix(home) {
+            return "~" + String(path.dropFirst(home.count))
+        }
+        return path
+    }
+
+    func switchMode(to newMode: TransferMode) {
+        guard mode != newMode else { return }
+        stopSharing(preserveError: false, stopServer: true)
+        mode = newMode
+        didAutoStopForIdle = false
+        errorMessage = nil
+
+        if newMode == .receive {
+            startReceiving()
+        }
+    }
+
+    func setReceiveDirectory(_ url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessing {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        do {
+            let canonical = try UploadFileWriter.ensureDirectory(at: url)
+            receiveDirectoryURL = canonical
+            UserDefaults.standard.set(canonical.path, forKey: Self.receiveDirKey)
+            if mode == .receive && isRunning {
+                startReceiving()
+            }
+        } catch {
+            errorMessage = "无法使用该目录：\(error.localizedDescription)"
+        }
+    }
+
+    func startReceiving() {
+        errorMessage = nil
+        didAutoStopForIdle = false
+        mode = .receive
+        stopSharing(preserveError: false, stopServer: false)
+        refreshInterfaces()
+
+        do {
+            let canonicalDir = try UploadFileWriter.ensureDirectory(at: receiveDirectoryURL)
+            receiveDirectoryURL = canonicalDir
+            let newToken = Self.generateToken(length: 8)
+            launchServer(mode: .receive(directoryURL: canonicalDir), sharedItem: nil, token: newToken)
+        } catch {
+            errorMessage = "无法创建接收目录：\(error.localizedDescription)"
+            let server = self.server
+            Task {
+                await server.stop()
+            }
+        }
     }
 
     func refreshInterfaces() {
@@ -157,6 +252,7 @@ final class ShareState: ObservableObject {
     func startSharing(url: URL) {
         errorMessage = nil
         didAutoStopForIdle = false
+        mode = .send
         stopSharing(preserveError: false, stopServer: false)
         refreshInterfaces()
 
@@ -170,7 +266,7 @@ final class ShareState: ObservableObject {
         do {
             let item = try Self.inspectItem(at: url)
             let newToken = Self.generateToken(length: 8)
-            launchServer(item: item, token: newToken)
+            launchServer(mode: .send(item), sharedItem: item, token: newToken)
         } catch {
             errorMessage = "无法开始分享：\(error.localizedDescription)"
             let server = self.server
@@ -180,8 +276,8 @@ final class ShareState: ObservableObject {
         }
     }
 
-    private func launchServer(item: SharedItem, token: String) {
-        sharedItem = item
+    private func launchServer(mode serverMode: ServerMode, sharedItem: SharedItem?, token: String) {
+        self.sharedItem = sharedItem
         self.token = token
         totalBytesTransferred = 0
         activeDownloads = 0
@@ -191,7 +287,7 @@ final class ShareState: ObservableObject {
             guard let self else { return }
             do {
                 let boundPort = try await self.server.start(
-                    item: item,
+                    mode: serverMode,
                     token: token,
                     onEvent: { [weak self] event in
                         Task { @MainActor [weak self] in
@@ -225,7 +321,7 @@ final class ShareState: ObservableObject {
         stopIdleMonitor()
         endSleepPrevention()
 
-        let wasRunning = isRunning || sharedItem != nil
+        let wasRunning = isRunning || sharedItem != nil || !token.isEmpty
         isRunning = false
         port = 0
         activeDownloads = 0
@@ -254,6 +350,15 @@ final class ShareState: ObservableObject {
             totalBytesTransferred += count
         case .downloadFinished:
             activeDownloads = max(0, activeDownloads - 1)
+        case .fileReceived(let url, let name, let size):
+            let entry = ReceivedFileEntry(
+                id: UUID(),
+                url: url,
+                name: name,
+                size: size,
+                receivedAt: Date()
+            )
+            receivedFiles.insert(entry, at: 0)
         }
     }
 

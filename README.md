@@ -23,16 +23,16 @@
 ## 核心特性
 
 - **零外部依赖**：基于 Apple 原生 `Network.framework` (`NWListener`)、`CoreImage`、`AppKit` 与 `SwiftUI` 构建，Release 体积约 **1.3 MB**。
-- **文件 & 文件夹双模式**
-  - **单文件分享**：`128 KB` 分块流式读取（低内存占用），完整支持 HTTP `Range`（`206 Partial Content`、`416`、`HEAD`）与 RFC 5987 中文文件名下载头。
-  - **文件夹分享**：落地页展示完整文件列表与大小，支持逐个下载，或通过 `/s/<token>/archive.zip` **纯内存流式输出 ZIP Store（仅归档不压缩）**，不在磁盘生成临时 `.zip` 文件。
+- **双向传输（发送 & 接收）**
+  - **发送文件（Mac → 手机）**：支持单文件 `128 KB` 分块流式下载（完整 HTTP `Range` `206 / 416 / HEAD` + RFC 5987 中文文件名）及文件夹双模式（逐个下载或纯流式 **ZIP Store** 打包，零临时磁盘文件）。
+  - **接收文件（手机 → Mac）**：手机扫码选择多张照片/任意文件按顺序直传（实时进度条、速度、取消/重试），Mac 端 `128 KB` 流式写入 `.part` 临时文件并原子重命名防覆盖，默认保存至 `~/Downloads/QRDrop`，点击记录即可在 Finder 中定位。
 - **移动端落地页优化**：内嵌响应式 HTML（暗色/亮色自适应，无外部 CDN），自动检测微信（`MicroMessenger`）与支付宝（`AlipayClient`）内置浏览器并提示在默认浏览器中打开。
 - **网卡探测与防休眠**：自动通过 `getifaddrs` 枚举活跃 IPv4 网卡（优先级 `en0` > `en1` > 私有网段），支持下拉切换并实时刷新二维码；分享期间自动防止系统休眠，支持「空闲 10 分钟自动关闭服务」。
 - **安全防护**：每次分享随机生成 8 位 Token（`/s/<token>/`），严格校验路径标准化与软链接边界（含悬空软链接），阻止路径穿越与越权访问（返回 `403`）。
 
 ## 安装与使用
 
-1. 前往 [Releases](https://github.com/johnadamzyw/qrdrop/releases) 下载最新的 `QRDrop-1.0.1.dmg`。
+1. 前往 [Releases](https://github.com/johnadamzyw/qrdrop/releases) 下载最新的 `QRDrop-1.0.2.dmg`。
 2. 打开 `.dmg`，将 **QRDrop.app** 拖入 **Applications** 文件夹。
 3. 由于当前 Release 使用本地 ad-hoc 签名（暂未经过 Apple 公证），首次打开若提示「无法验证开发者」或「已损坏」，请在终端执行一次：
    ```bash
@@ -85,13 +85,17 @@ qrdrop/
 │   │   ├── QRCodeGenerator.swift
 │   │   ├── PathSecurity.swift
 │   │   ├── ZipStreamProvider.swift
+│   │   ├── UploadFileWriter.swift
 │   │   └── FileShareServer.swift
-│   ├── Templates/LandingPageHTML.swift
+│   ├── Templates/
+│   │   ├── LandingPageHTML.swift
+│   │   └── UploadPageHTML.swift
 │   └── Views/PopoverContentView.swift
 └── Tests/QRDropTests/
     ├── PathSecurityTests.swift
     ├── ContentDispositionTests.swift
-    └── FileShareServerTests.swift
+    ├── FileShareServerTests.swift
+    └── UploadFlowTests.swift
 ```
 
 ## 开源协议

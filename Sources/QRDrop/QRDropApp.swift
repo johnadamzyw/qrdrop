@@ -133,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.statusItem = item
 
-        popover.contentSize = NSSize(width: 340, height: 460)
+        popover.contentSize = NSSize(width: 340, height: 540)
         popover.behavior = .transient
         popover.animates = true
         popover.contentViewController = NSHostingController(
@@ -141,6 +141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 state: shareState,
                 onOpenPicker: { [weak self] in
                     self?.presentFilePicker()
+                },
+                onOpenDirectoryPicker: { [weak self] in
+                    self?.presentDirectoryPicker()
                 }
             )
         )
@@ -213,6 +216,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Show the popover cleanly once the modal picker closes (keep focus on QR code).
+        if response == .OK {
+            showPopover()
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.showPopover()
+        }
+    }
+
+    private func presentDirectoryPicker() {
+        guard !isPresentingFilePicker else { return }
+        isPresentingFilePicker = true
+        popover.behavior = .applicationDefined
+
+        let panel = NSOpenPanel()
+        panel.title = "选择接收文件的保存目录"
+        panel.directoryURL = shareState.receiveDirectoryURL
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+
+        NSApp.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        let selectedURL = (response == .OK) ? panel.url : nil
+
+        isPresentingFilePicker = false
+        popover.behavior = .transient
+
+        if let url = selectedURL {
+            shareState.setReceiveDirectory(url)
+        }
+
         if response == .OK {
             showPopover()
         }
