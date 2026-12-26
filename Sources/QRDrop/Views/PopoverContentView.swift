@@ -9,20 +9,37 @@ struct PopoverContentView: View {
     @State private var isDropTargeted = false
     @State private var didCopyURL = false
 
+    private enum Layout {
+        static let width: CGFloat = 340
+        static let height: CGFloat = 540
+        static let padding: CGFloat = 14
+        static let sectionSpacing: CGFloat = 8
+        static let infoBarHeight: CGFloat = 44
+        static let qrSize: CGFloat = 122
+        static let urlBarHeight: CGFloat = 24
+        static let interfaceRowHeight: CGFloat = 22
+        static let statsBarHeight: CGFloat = 42
+        static let recordsHeaderHeight: CGFloat = 16
+        static let recordsListHeight: CGFloat = 68
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Layout.sectionSpacing) {
             headerBar
             modePicker
 
-            if state.mode == .send {
-                if state.isRunning, let item = state.sharedItem {
-                    activeShareContent(item: item)
+            Group {
+                if state.mode == .send {
+                    if state.isSendActive, let item = state.sharedItem ?? state.lastSharedItem {
+                        activeShareContent(item: item)
+                    } else {
+                        dropZoneContent
+                    }
                 } else {
-                    dropZoneContent
+                    receiveContent
                 }
-            } else {
-                receiveContent
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             if let errorMessage = state.errorMessage {
                 Text(errorMessage)
@@ -33,12 +50,10 @@ struct PopoverContentView: View {
                     .frame(maxWidth: .infinity)
             }
 
-            Spacer(minLength: 0)
-
             footerControls
         }
-        .padding(14)
-        .frame(width: 340, height: 540)
+        .padding(Layout.padding)
+        .frame(width: Layout.width, height: Layout.height)
         .onAppear {
             state.refreshInterfaces()
         }
@@ -59,19 +74,21 @@ struct PopoverContentView: View {
 
             statusBadge
         }
+        .frame(height: 22)
     }
 
     private var modePicker: some View {
-        Picker("传输模式", selection: Binding(
+        Picker(L10n.text(.modePickerLabel), selection: Binding(
             get: { state.mode },
             set: { state.switchMode(to: $0) }
         )) {
             ForEach(TransferMode.allCases) { mode in
-                Text(mode.rawValue).tag(mode)
+                Text(mode.localizedTitle).tag(mode)
             }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .frame(height: 24)
     }
 
     private var statusBadge: some View {
@@ -116,29 +133,41 @@ struct PopoverContentView: View {
                         .foregroundColor(isDropTargeted ? .accentColor : .secondary)
 
                     VStack(spacing: 4) {
-                        Text("拖入文件或文件夹")
+                        Text(L10n.text(.dropTitle))
                             .font(.system(size: 14, weight: .semibold))
-                        Text("生成局域网二维码，手机扫码即下")
+                            .multilineTextAlignment(.center)
+                        Text(L10n.text(.dropSubtitle))
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
                     }
 
                     Button(action: openFilePicker) {
-                        Label("选择文件 / 文件夹", systemImage: "folder.badge.plus")
+                        Label(L10n.text(.chooseFileOrFolder), systemImage: "folder.badge.plus")
                             .font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
+                    if let last = state.lastSharedItem {
+                        Button(action: { state.resumeLastShare() }) {
+                            Label(L10n.format(.resumeSend, last.displayName), systemImage: "play.circle")
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
                 .padding(20)
             }
-            .frame(height: 330)
+            .frame(maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.15), value: isDropTargeted)
 
             if state.availableInterfaces.isEmpty {
-                Label("未检测到可用局域网 IPv4 网卡", systemImage: "wifi.slash")
+                Label(L10n.text(.noInterfaceWarning), systemImage: "wifi.slash")
                     .font(.caption)
                     .foregroundColor(.orange)
             }
@@ -148,116 +177,74 @@ struct PopoverContentView: View {
     // MARK: - Send Mode: Active Sharing
 
     private func activeShareContent(item: SharedItem) -> some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 8) {
-                Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                    .font(.system(size: 16))
-                    .foregroundColor(.accentColor)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.displayName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(itemSummarySubtitle(item))
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                }
-
-                Spacer()
-
-                Button("更换") {
+        VStack(spacing: Layout.sectionSpacing) {
+            infoBar(
+                icon: item.isDirectory ? "folder.fill" : "doc.fill",
+                title: item.displayName,
+                subtitle: itemSummarySubtitle(item),
+                subtitleHelp: item.rootURL.path
+            ) {
+                Button(L10n.text(.change)) {
                     openFilePicker()
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 11, weight: .medium))
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(Color.secondary.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            qrCodeSection(size: 124)
+            qrCodeSection(size: Layout.qrSize)
             interfacePickerRow
 
-            HStack(spacing: 0) {
-                statCell(title: "活跃", value: "\(state.activeDownloads)")
-                Divider().frame(height: 20)
-                statCell(title: "下载次数", value: "\(state.downloadRecords.count)")
-                Divider().frame(height: 20)
-                statCell(title: "已传输", value: state.formattedTransferredBytes)
-            }
-            .padding(.vertical, 5)
-            .background(Color.secondary.opacity(0.07))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            statsBar(
+                middleTitle: L10n.text(.statDownloadCount),
+                middleValue: "\(state.downloadRecords.count)",
+                rightTitle: L10n.text(.statSentBytes),
+                rightValue: state.formattedTransferredBytes
+            )
 
-            // Download Records List
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("下载记录 (\(state.downloadRecords.count))")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    if !state.downloadRecords.isEmpty {
-                        Button("清空") {
-                            state.clearDownloadRecords()
+            recordsSection(
+                title: L10n.format(.sendRecordsTitle, state.downloadRecords.count),
+                canClear: !state.downloadRecords.isEmpty,
+                clearHelp: L10n.text(.clearSendRecordsHelp),
+                onClear: { state.clearDownloadRecords() },
+                emptyText: L10n.text(.sendRecordsEmpty),
+                isEmpty: state.downloadRecords.isEmpty
+            ) {
+                ForEach(state.downloadRecords) { entry in
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(.accentColor)
+                        Text(entry.name)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundColor(.primary)
+                        if let badge = entry.badgeText {
+                            Text(badge)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.15))
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                         }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.red)
-                        .help("清空下载记录")
+                        Spacer(minLength: 4)
+                        Text(entry.formattedSize)
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
                     }
-                }
-                .padding(.horizontal, 2)
-
-                if state.downloadRecords.isEmpty {
-                    Text("手机扫码下载完成后会记录在这里")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color.secondary.opacity(0.05))
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 4) {
-                            ForEach(state.downloadRecords) { entry in
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.down.circle.fill")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.accentColor)
-                                    Text(entry.name)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .foregroundColor(.primary)
-                                    if let badge = entry.badgeText {
-                                        Text(badge)
-                                            .font(.system(size: 9, weight: .semibold))
-                                            .foregroundColor(.secondary)
-                                            .padding(.horizontal, 4)
-                                            .padding(.vertical, 1)
-                                            .background(Color.secondary.opacity(0.15))
-                                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                    }
-                                    Spacer(minLength: 4)
-                                    Text(entry.formattedSize)
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.secondary)
-                                        .monospacedDigit()
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Color.secondary.opacity(0.07))
-                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            }
-                        }
-                    }
-                    .frame(height: 68)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.secondary.opacity(0.07))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
             }
 
-            Button(role: .destructive, action: { state.stopSharing() }) {
-                Label("停止分享", systemImage: "stop.circle.fill")
+            Spacer(minLength: 0)
+
+            Button(role: .destructive, action: { state.stopCurrentMode() }) {
+                Label(L10n.text(.stopSend), systemImage: "stop.circle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 3)
@@ -270,135 +257,89 @@ struct PopoverContentView: View {
     // MARK: - Receive Mode
 
     private var receiveContent: some View {
-        VStack(spacing: 7) {
-            // Save Directory Bar
-            HStack(spacing: 6) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 13))
-                    .foregroundColor(.accentColor)
-
-                Text(state.displayReceiveDirectoryPath)
-                    .font(.system(size: 11))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(state.receiveDirectoryURL.path)
-
-                Spacer(minLength: 4)
-
-                Button("更改目录") {
+        VStack(spacing: Layout.sectionSpacing) {
+            infoBar(
+                icon: "folder.fill",
+                title: L10n.format(.saveToPrefix, state.receiveDirectoryURL.lastPathComponent),
+                subtitle: state.displayReceiveDirectoryPath,
+                subtitleHelp: state.receiveDirectoryURL.path
+            ) {
+                Button(L10n.text(.change)) {
                     openDirectoryPicker()
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 11, weight: .medium))
-
-                Button(action: openReceiveDirectoryInFinder) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(.borderless)
-                .help("在 Finder 中打开")
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(Color.secondary.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            if state.isRunning {
-                qrCodeSection(size: 124)
+            if state.isReceiveActive {
+                qrCodeSection(size: Layout.qrSize)
                 interfacePickerRow
 
-                HStack(spacing: 0) {
-                    statCell(title: "活跃", value: "\(state.activeDownloads)")
-                    Divider().frame(height: 20)
-                    statCell(title: "已接收数", value: "\(state.receivedFiles.count)")
-                    Divider().frame(height: 20)
-                    statCell(title: "已接收", value: state.formattedTransferredBytes)
-                }
-                .padding(.vertical, 5)
-                .background(Color.secondary.opacity(0.07))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                statsBar(
+                    middleTitle: L10n.text(.statReceiveCount),
+                    middleValue: "\(state.receivedFiles.count)",
+                    rightTitle: L10n.text(.statReceivedBytes),
+                    rightValue: state.formattedTransferredBytes
+                )
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "tray.and.arrow.down")
                         .font(.system(size: 32, weight: .light))
                         .foregroundColor(.secondary)
-                    Text("接收服务未运行")
+                    Text(L10n.text(.receiveStoppedTitle))
                         .font(.system(size: 13, weight: .semibold))
                     Button(action: { state.startReceiving() }) {
-                        Label("开启接收服务", systemImage: "play.circle.fill")
+                        Label(L10n.text(.startReceive), systemImage: "play.circle.fill")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 190)
+                .frame(height: Layout.qrSize + 10 + Layout.sectionSpacing + Layout.urlBarHeight + Layout.sectionSpacing + Layout.interfaceRowHeight + Layout.sectionSpacing + Layout.statsBarHeight)
                 .background(Color.secondary.opacity(0.06))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            // Received Files List
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("本次已接收 (\(state.receivedFiles.count))")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    if !state.receivedFiles.isEmpty {
-                        Button("清空") {
-                            state.clearReceivedFiles()
+            recordsSection(
+                title: L10n.format(.receiveRecordsTitle, state.receivedFiles.count),
+                canClear: !state.receivedFiles.isEmpty,
+                clearHelp: L10n.text(.clearReceiveRecordsHelp),
+                onClear: { state.clearReceivedFiles() },
+                emptyText: L10n.text(.receiveRecordsEmpty),
+                isEmpty: state.receivedFiles.isEmpty
+            ) {
+                ForEach(state.receivedFiles) { entry in
+                    Button(action: { revealInFinder(entry.url) }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(.green)
+                            Text(entry.name)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundColor(.primary)
+                            Spacer(minLength: 4)
+                            Text(entry.formattedSize)
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
                         }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.red)
-                        .help("仅清空列表记录，不会删除已保存的文件")
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.secondary.opacity(0.07))
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                }
-                .padding(.horizontal, 2)
-
-                if state.receivedFiles.isEmpty {
-                    Text("手机扫码后上传的文件会显示在这里")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .background(Color.secondary.opacity(0.05))
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 4) {
-                            ForEach(state.receivedFiles) { entry in
-                                Button(action: { revealInFinder(entry.url) }) {
-                                    HStack(spacing: 7) {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 12))
-                                            .foregroundColor(.green)
-                                        Text(entry.name)
-                                            .font(.system(size: 11, weight: .medium))
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                            .foregroundColor(.primary)
-                                        Spacer(minLength: 4)
-                                        Text(entry.formattedSize)
-                                            .font(.system(size: 10))
-                                            .foregroundColor(.secondary)
-                                            .monospacedDigit()
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .background(Color.secondary.opacity(0.07))
-                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .help("点击在 Finder 中定位")
-                            }
-                        }
-                    }
-                    .frame(height: 68)
+                    .buttonStyle(.plain)
+                    .help(L10n.text(.revealInFinderHelp))
                 }
             }
 
-            if state.isRunning {
-                Button(role: .destructive, action: { state.stopSharing() }) {
-                    Label("停止接收", systemImage: "stop.circle.fill")
+            Spacer(minLength: 0)
+
+            if state.isReceiveActive {
+                Button(role: .destructive, action: { state.stopCurrentMode() }) {
+                    Label(L10n.text(.stopReceive), systemImage: "stop.circle.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 3)
@@ -409,11 +350,119 @@ struct PopoverContentView: View {
         }
     }
 
-    // MARK: - Shared QR & Interface Components
+    // MARK: - Shared Symmetric Layout Components
+
+    private func infoBar<Trailing: View>(
+        icon: String,
+        title: String,
+        subtitle: String,
+        subtitleHelp: String,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 16))
+                .foregroundColor(.accentColor)
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(subtitleHelp)
+            }
+
+            Spacer(minLength: 6)
+
+            trailing()
+        }
+        .padding(.horizontal, 10)
+        .frame(height: Layout.infoBarHeight)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func statsBar(
+        middleTitle: String,
+        middleValue: String,
+        rightTitle: String,
+        rightValue: String
+    ) -> some View {
+        HStack(spacing: 0) {
+            statCell(title: L10n.text(.statActive), value: "\(state.activeDownloads)")
+            Divider().frame(height: 20)
+            statCell(title: middleTitle, value: middleValue)
+            Divider().frame(height: 20)
+            statCell(title: rightTitle, value: rightValue)
+        }
+        .frame(height: Layout.statsBarHeight)
+        .background(Color.secondary.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func recordsSection<Rows: View>(
+        title: String,
+        canClear: Bool,
+        clearHelp: String,
+        onClear: @escaping () -> Void,
+        emptyText: String,
+        isEmpty: Bool,
+        @ViewBuilder rows: () -> Rows
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                if canClear {
+                    Button(L10n.text(.clear), action: onClear)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.red)
+                        .help(clearHelp)
+                }
+            }
+            .padding(.horizontal, 2)
+            .frame(height: Layout.recordsHeaderHeight)
+
+            if isEmpty {
+                Text(emptyText)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(height: Layout.recordsListHeight)
+                    .background(Color.secondary.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        rows()
+                    }
+                }
+                .frame(height: Layout.recordsListHeight)
+            }
+        }
+    }
 
     @ViewBuilder
     private func qrCodeSection(size: CGFloat) -> some View {
-        if let urlString = state.shareURLString,
+        if state.isStarting && !state.isRunning {
+            VStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(L10n.text(.startingService))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .frame(height: size + 10 + Layout.sectionSpacing + Layout.urlBarHeight)
+        } else if let urlString = state.shareURLString,
            let qrImage = QRCodeGenerator.generateImage(from: urlString, scale: 8, quietZoneModules: 2) {
             Image(nsImage: qrImage)
                 .interpolation(.none)
@@ -440,10 +489,10 @@ struct PopoverContentView: View {
                         .font(.system(size: 11))
                 }
                 .buttonStyle(.borderless)
-                .help("复制链接")
+                .help(L10n.text(.copyURLHelp))
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .frame(height: Layout.urlBarHeight)
             .background(Color.secondary.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         } else {
@@ -451,21 +500,21 @@ struct PopoverContentView: View {
                 Image(systemName: "wifi.exclamationmark")
                     .font(.system(size: 26))
                     .foregroundColor(.orange)
-                Text("没有可用的 IPv4 网卡")
+                Text(L10n.text(.noAvailableIPv4))
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            .frame(height: size + 28)
+            .frame(height: size + 10 + Layout.sectionSpacing + Layout.urlBarHeight)
         }
     }
 
     private var interfacePickerRow: some View {
         HStack(spacing: 6) {
-            Text("网卡")
+            Text(L10n.text(.networkInterfaceLabel))
                 .font(.system(size: 11))
                 .foregroundColor(.secondary)
 
-            Picker("网卡", selection: $state.selectedInterface) {
+            Picker(L10n.text(.networkInterfaceLabel), selection: $state.selectedInterface) {
                 ForEach(state.availableInterfaces) { iface in
                     Text(iface.displayName)
                         .tag(Optional(iface))
@@ -480,8 +529,9 @@ struct PopoverContentView: View {
                     .font(.system(size: 11))
             }
             .buttonStyle(.borderless)
-            .help("刷新网卡列表")
+            .help(L10n.text(.refreshInterfacesHelp))
         }
+        .frame(height: Layout.interfaceRowHeight)
     }
 
     private func itemSummarySubtitle(_ item: SharedItem) -> String {
@@ -489,7 +539,7 @@ struct PopoverContentView: View {
         case .file:
             return item.formattedTotalSize
         case .folder(_, _, let files, _):
-            return "\(files.count) 个文件 · \(item.formattedTotalSize)"
+            return L10n.format(.folderSummary, files.count, item.formattedTotalSize)
         }
     }
 
@@ -501,6 +551,8 @@ struct PopoverContentView: View {
             Text(title)
                 .font(.system(size: 10))
                 .foregroundColor(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity)
     }
@@ -511,13 +563,15 @@ struct PopoverContentView: View {
         VStack(spacing: 6) {
             Divider()
             HStack {
-                Toggle("空闲 10 分钟自动关闭服务", isOn: $state.autoCloseOnIdle)
+                Toggle(L10n.text(.autoCloseToggle), isOn: $state.autoCloseOnIdle)
                     .font(.system(size: 11))
                     .toggleStyle(.checkbox)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 Spacer()
 
-                Button("退出") {
+                Button(L10n.text(.quit)) {
                     state.stopSharing()
                     NSApp.terminate(nil)
                 }
@@ -537,7 +591,10 @@ struct PopoverContentView: View {
         }
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
-        panel.title = "选择要分享的文件或文件夹"
+        panel.title = L10n.text(.pickSendPanelTitle)
+        if let lastDir = state.lastSendDirectoryURL {
+            panel.directoryURL = lastDir
+        }
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -555,7 +612,7 @@ struct PopoverContentView: View {
         }
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
-        panel.title = "选择接收文件的保存目录"
+        panel.title = L10n.text(.pickReceiveDirPanelTitle)
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -563,15 +620,6 @@ struct PopoverContentView: View {
 
         if panel.runModal() == .OK, let url = panel.url {
             state.setReceiveDirectory(url)
-        }
-    }
-
-    private func openReceiveDirectoryInFinder() {
-        do {
-            let dir = try UploadFileWriter.ensureDirectory(at: state.receiveDirectoryURL)
-            NSWorkspace.shared.open(dir)
-        } catch {
-            NSWorkspace.shared.open(state.receiveDirectoryURL)
         }
     }
 

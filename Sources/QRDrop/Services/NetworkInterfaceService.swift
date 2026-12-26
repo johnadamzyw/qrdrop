@@ -11,7 +11,7 @@ struct NetworkInterface: Identifiable, Equatable, Hashable, Sendable {
     var displayName: String {
         switch name {
         case "en0":
-            return "en0 (Wi-Fi/以太网) · \(ipAddress)"
+            return "\(L10n.text(.nicEn0Label)) · \(ipAddress)"
         case "en1":
             return "en1 · \(ipAddress)"
         default:

@@ -7,7 +7,8 @@ enum LandingPageHTML {
             return renderSingleFile(
                 name: name,
                 formattedSize: ByteCountFormatter.string(fromByteCount: size, countStyle: .file),
-                downloadURL: "/s/\(token)/download"
+                downloadURL: "/s/\(token)/download",
+                token: token
             )
         case .folder(_, let name, let files, let totalSize):
             return renderFolder(
@@ -38,15 +39,15 @@ enum LandingPageHTML {
     private static func renderSingleFile(
         name: String,
         formattedSize: String,
-        downloadURL: String
+        downloadURL: String,
+        token: String
     ) -> String {
         let escapedName = escapeHTML(name)
-        let escapedSize = escapeHTML(formattedSize)
         let escapedURL = escapeHTML(downloadURL)
 
         let body = """
         <main class="card">
-          <div class="badge">QRDrop · 局域网直传</div>
+          <div class="badge">\(escapeHTML(L10n.text(.dlSingleBadge)))</div>
           <div class="icon-wrap" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
@@ -56,19 +57,19 @@ enum LandingPageHTML {
             </svg>
           </div>
           <h1 class="title">\(escapedName)</h1>
-          <p class="meta">文件大小：\(escapedSize)</p>
+          <p class="meta">\(escapeHTML(L10n.format(.dlFileSizePrefix, formattedSize)))</p>
           <a class="btn-primary" href="\(escapedURL)" download>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>立即下载文件</span>
+            <span>\(escapeHTML(L10n.text(.dlSingleButton)))</span>
           </a>
-          <p class="hint">连接同一局域网即可高速下载，不经任何云端服务器</p>
+          <p class="hint">\(escapeHTML(L10n.text(.dlSingleHint)))</p>
         </main>
         """
-        return wrapDocument(title: escapedName, body: body)
+        return wrapDocument(title: escapedName, token: token, body: body)
     }
 
     private static func renderFolder(
@@ -78,13 +79,12 @@ enum LandingPageHTML {
         token: String
     ) -> String {
         let escapedName = escapeHTML(name)
-        let escapedTotal = escapeHTML(formattedTotalSize)
         let zipURL = escapeHTML("/s/\(token)/archive.zip")
 
         let fileRowsHTML: String
         if files.isEmpty {
             fileRowsHTML = """
-            <div class="empty">此文件夹内暂无可下载文件</div>
+            <div class="empty">\(escapeHTML(L10n.text(.dlFolderEmpty)))</div>
             """
         } else {
             fileRowsHTML = files.map { entry in
@@ -111,38 +111,39 @@ enum LandingPageHTML {
 
         let body = """
         <main class="card card-folder">
-          <div class="badge">QRDrop · 文件夹分享</div>
+          <div class="badge">\(escapeHTML(L10n.text(.dlFolderBadge)))</div>
           <div class="icon-wrap folder-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
             </svg>
           </div>
           <h1 class="title">\(escapedName)</h1>
-          <p class="meta">共 \(files.count) 个文件 · 总计 \(escapedTotal)</p>
+          <p class="meta">\(escapeHTML(L10n.format(.dlFolderMeta, files.count, formattedTotalSize)))</p>
           <a class="btn-primary" href="\(zipURL)" download>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>一键打包下载全部 (ZIP)</span>
+            <span>\(escapeHTML(L10n.text(.dlFolderZipButton)))</span>
           </a>
-          <section class="file-list-wrap" aria-label="文件列表">
-            <div class="list-header">单独下载文件</div>
+          <section class="file-list-wrap" aria-label="files">
+            <div class="list-header">\(escapeHTML(L10n.text(.dlFolderListHeader)))</div>
             <div class="file-list">
               \(fileRowsHTML)
             </div>
           </section>
-          <p class="hint">ZIP 采用仅归档不压缩模式流式生成，下载更快更省资源</p>
+          <p class="hint">\(escapeHTML(L10n.text(.dlFolderHint)))</p>
         </main>
         """
-        return wrapDocument(title: escapedName, body: body)
+        return wrapDocument(title: escapedName, token: token, body: body)
     }
 
-    private static func wrapDocument(title: String, body: String) -> String {
-        """
+    private static func wrapDocument(title: String, token: String, body: String) -> String {
+        let escapedToken = escapeHTML(token)
+        return """
         <!DOCTYPE html>
-        <html lang="zh-CN">
+        <html lang="\(L10n.current.htmlLang)">
         <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -392,9 +393,9 @@ enum LandingPageHTML {
           <div id="ua-overlay" class="ua-overlay" role="dialog" aria-modal="true" aria-labelledby="ua-title">
             <div class="ua-arrow" aria-hidden="true">↗</div>
             <div class="ua-banner">
-              <p id="ua-title" class="ua-title">请在默认浏览器中打开</p>
-              <p class="ua-desc">检测到当前处于微信或支付宝内置浏览器，可能拦截文件下载。<br>请点击右上角 <strong>···</strong> → <strong>在默认浏览器中打开</strong>。</p>
-              <button type="button" class="ua-close" id="ua-dismiss">我知道了</button>
+              <p id="ua-title" class="ua-title">\(escapeHTML(L10n.text(.uaTitle)))</p>
+              <p class="ua-desc">\(L10n.text(.uaDescDownload))</p>
+              <button type="button" class="ua-close" id="ua-dismiss">\(escapeHTML(L10n.text(.uaDismiss)))</button>
             </div>
           </div>
           \(body)
@@ -411,6 +412,18 @@ enum LandingPageHTML {
                   });
                 }
               }
+              var statusURL = "/s/\(escapedToken)/status";
+              setInterval(function () {
+                if (document.hidden) return;
+                fetch(statusURL, { cache: "no-store" })
+                  .then(function (r) { return r.ok ? r.json() : null; })
+                  .then(function (data) {
+                    if (data && data.mode && data.mode !== "send") {
+                      location.reload();
+                    }
+                  })
+                  .catch(function () {});
+              }, 2000);
             })();
           </script>
         </body>

@@ -184,7 +184,7 @@ final class FileShareServerTests: XCTestCase {
             switch event {
             case .bytesTransferred(let count):
                 byteCounter.add(count)
-            case .fileDownloaded(let name, let bytes, let isArchive, let isPartial):
+            case .fileDownloaded(_, let name, let bytes, let isArchive, let isPartial):
                 downloadRecorder.record(name: name, bytes: bytes, isArchive: isArchive, isPartial: isPartial)
             default:
                 break
@@ -259,21 +259,41 @@ final class FileShareServerTests: XCTestCase {
         )
         XCTAssertEqual(r4.statusCode, 416)
 
+        // Range 206 probe (bytes=0-1) must NOT create a download record
+        let probe = try sendRawHTTPRequest(
+            port: port,
+            target: "/s/\(token)/download",
+            headers: ["Range": "bytes=0-1"]
+        )
+        XCTAssertEqual(probe.statusCode, 206)
+        XCTAssertEqual(probe.decodedBody, payload[0..<2])
+
+        // Range 206 full-file (bytes=0-) counts as non-partial
+        let fullRange = try sendRawHTTPRequest(
+            port: port,
+            target: "/s/\(token)/download",
+            headers: ["Range": "bytes=0-"]
+        )
+        XCTAssertEqual(fullRange.statusCode, 206)
+        XCTAssertEqual(fullRange.decodedBody.count, payload.count)
+
         // HEAD returns headers without body
         let head = try sendRawHTTPRequest(port: port, method: "HEAD", target: "/s/\(token)/download")
         XCTAssertEqual(head.statusCode, 200)
         XCTAssertEqual(head.headers["content-length"], "\(payload.count)")
         XCTAssertTrue(head.decodedBody.isEmpty)
 
-        // Verify download record count: 1 full + 3 Range (206), HEAD excluded
+        // Verify download record count: 1 full + 3 real Range (206) + 1 full-range (bytes=0-); probe & HEAD excluded
         let records = downloadRecorder.snapshot()
-        XCTAssertEqual(records.count, 4)
+        XCTAssertEqual(records.count, 5)
         XCTAssertEqual(records[0].name, "测试 文件.bin")
         XCTAssertEqual(records[0].bytes, Int64(payload.count))
         XCTAssertFalse(records[0].isPartial)
         XCTAssertFalse(records[0].isArchive)
         XCTAssertTrue(records[1].isPartial)
         XCTAssertEqual(records[1].bytes, 200)
+        XCTAssertFalse(records[4].isPartial)
+        XCTAssertEqual(records[4].bytes, Int64(payload.count))
 
         await server.stop()
     }
@@ -303,7 +323,7 @@ final class FileShareServerTests: XCTestCase {
         let server = FileShareServer()
         let folderDownloads = DownloadEventRecorder()
         let port = try await server.start(item: item, token: token) { event in
-            if case .fileDownloaded(let name, let bytes, let isArchive, let isPartial) = event {
+            if case .fileDownloaded(_, let name, let bytes, let isArchive, let isPartial) = event {
                 folderDownloads.record(name: name, bytes: bytes, isArchive: isArchive, isPartial: isPartial)
             }
         }
@@ -401,5 +421,98 @@ final class FileShareServerTests: XCTestCase {
         XCTAssertEqual(folderRecords[1].bytes, Int64(zipData.count))
 
         await server.stop()
+    }
+
+    @MainActor
+    func testDownloadRecordDeduplicationByClientAndWindow() {
+        let state = ShareState()
+        let t0 = Date(timeIntervalSince1970: 1_000)
+
+        // Same phone fires 3 rapid requests (partial probe + duplicate full + full) -> 1 record
+        state.recordDownloadEvent(clientIP: "192.168.1.20", name: "photo.jpg", bytes: 500_000, isArchive: false, isPartial: true, now: t0)
+        state.recordDownloadEvent(clientIP: "192.168.1.20", name: "photo.jpg", bytes: 2_000_000, isArchive: false, isPartial: false, now: t0.addingTimeInterval(0.4))
+        state.recordDownloadEvent(clientIP: "192.168.1.20", name: "photo.jpg", bytes: 2_000_000, isArchive: false, isPartial: false, now: t0.addingTimeInterval(1.2))
+        XCTAssertEqual(state.downloadRecords.count, 1)
+        XCTAssertEqual(state.downloadRecords[0].size, 2_000_000)
+        XCTAssertFalse(state.downloadRecords[0].isPartial)
+
+        // Different phone downloading the same file right away -> 2nd distinct record
+        state.recordDownloadEvent(clientIP: "192.168.1.35", name: "photo.jpg", bytes: 2_000_000, isArchive: false, isPartial: false, now: t0.addingTimeInterval(1.5))
+        XCTAssertEqual(state.downloadRecords.count, 2)
+
+        // Same phone downloading again after >5s -> 3rd record
+        state.recordDownloadEvent(clientIP: "192.168.1.20", name: "photo.jpg", bytes: 2_000_000, isArchive: false, isPartial: false, now: t0.addingTimeInterval(7.0))
+        XCTAssertEqual(state.downloadRecords.count, 3)
+
+        // Clear works cleanly
+        state.clearDownloadRecords()
+        XCTAssertTrue(state.downloadRecords.isEmpty)
+    }
+
+    @MainActor
+    func testSwitchModePreservesSelectionRecordsAndSessionToken() async throws {
+        let sampleFile = tempDir.appendingPathComponent("keep-me.txt")
+        try Data("preserve state".utf8).write(to: sampleFile)
+
+        let state = ShareState()
+        state.startSharing(url: sampleFile)
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        let firstToken = state.token
+        let firstPort = state.port
+        XCTAssertTrue(state.isSendActive)
+        XCTAssertFalse(state.isReceiveActive)
+        XCTAssertEqual(state.sharedItem?.displayName, "keep-me.txt")
+        state.recordDownloadEvent(clientIP: "192.168.1.20", name: "keep-me.txt", bytes: 14, isArchive: false, isPartial: false)
+        XCTAssertEqual(state.downloadRecords.count, 1)
+
+        // Switching to Receive tab while Receive is OFF must NOT auto-start Receive
+        // and must keep Send active on the underlying server.
+        state.switchMode(to: .receive)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(state.isReceiveActive)
+        XCTAssertTrue(state.isSendActive)
+        XCTAssertFalse(state.isRunning) // Receive tab shows stopped
+        let stillSendStatus = try sendRawHTTPRequest(port: firstPort, target: "/s/\(firstToken)/status")
+        XCTAssertTrue(String(decoding: stillSendStatus.decodedBody, as: UTF8.self).contains("\"send\""))
+
+        // Manually start Receive: reuses the exact same token & port!
+        state.startReceiving()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(state.isReceiveActive)
+        XCTAssertTrue(state.isSendActive)
+        XCTAssertEqual(state.token, firstToken)
+        XCTAssertEqual(state.port, firstPort)
+        XCTAssertEqual(state.downloadRecords.count, 1)
+        let recvStatus = try sendRawHTTPRequest(port: firstPort, target: "/s/\(firstToken)/status")
+        XCTAssertTrue(String(decoding: recvStatus.decodedBody, as: UTF8.self).contains("\"receive\""))
+
+        // Stopping Receive only turns Receive OFF; Send stays active on the same port & token!
+        state.stopCurrentMode()
+        try await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(state.isReceiveActive)
+        XCTAssertTrue(state.isSendActive)
+        XCTAssertEqual(state.token, firstToken)
+
+        // Switch back to Send: already active, hot-swaps smoothly
+        state.switchMode(to: .send)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(state.isRunning)
+        XCTAssertEqual(state.sharedItem?.displayName, "keep-me.txt")
+        XCTAssertEqual(state.token, firstToken)
+
+        // Stopping Send now turns BOTH modes OFF -> listener shuts down & token clears
+        state.stopCurrentMode()
+        try await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(state.isSendActive)
+        XCTAssertFalse(state.isReceiveActive)
+        XCTAssertTrue(state.token.isEmpty)
+
+        // Starting again manually generates a fresh token
+        state.startSharing(url: sampleFile)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNotEqual(state.token, firstToken)
+
+        state.stopSharing()
     }
 }

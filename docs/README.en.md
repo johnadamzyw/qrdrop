@@ -46,7 +46,7 @@
 
 ## Installation & Usage
 
-1. Download the latest `QRDrop-1.0.3.dmg` from [Releases](https://github.com/johnadamzyw/qrdrop/releases).
+1. Download the latest `QRDrop-1.0.4.dmg` from [Releases](https://github.com/johnadamzyw/qrdrop/releases).
 2. Open the `.dmg` and drag **QRDrop.app** into **Applications**.
 3. Because current releases are ad-hoc signed (not yet Apple notarized), if macOS shows *"cannot be verified"* or *"is damaged"* on first launch, run:
    ```bash
@@ -73,12 +73,6 @@ swift test
 ./scripts/build_dmg.sh
 ```
 
-Regenerate the app icon:
-
-```bash
-swift scripts/generate_icon.swift /tmp/AppIcon-1024.png
-```
-
 ## Project Structure
 
 ```text
@@ -92,8 +86,7 @@ qrdrop/
 │   └── icon.png
 ├── scripts/
 │   ├── build_app.sh              # Build and assemble dist/QRDrop.app
-│   ├── build_dmg.sh              # Package release .dmg
-│   └── generate_icon.swift       # Generate C2 vector app icon
+│   └── build_dmg.sh              # Package release .dmg
 ├── Sources/QRDrop/
 │   ├── QRDropApp.swift           # NSStatusItem + NSPopover entry & menu bar icon
 │   ├── Models/ShareState.swift   # State machine, sleep prevention, idle timer

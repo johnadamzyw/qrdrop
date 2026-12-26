@@ -157,6 +157,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.showPopover()
             }
         }
+
+        // Wait briefly for Finder to finish launch focus handoff and NSStatusBar layout
+        // so the `.transient` popover opens reliably and is not immediately dismissed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.showPopover(forceIfHidden: true)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -181,78 +187,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func showPopover() {
+    private func showPopover(forceIfHidden: Bool = false) {
         guard let button = statusItem?.button else { return }
+        if forceIfHidden && button.window == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.showPopover(forceIfHidden: false)
+            }
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
         if !popover.isShown {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
-        popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+        if let popWindow = popover.contentViewController?.view.window {
+            popWindow.makeKeyAndOrderFront(nil)
+            popWindow.orderFrontRegardless()
+        }
     }
 
     private func presentFilePicker() {
         guard !isPresentingFilePicker else { return }
         isPresentingFilePicker = true
 
-        // Prevent macOS from dismissing the popover while NSOpenPanel is open.
-        popover.behavior = .applicationDefined
+        // Hide the popover while the open panel is visible so it never blocks file browsing.
+        let wasShown = popover.isShown
+        if wasShown {
+            popover.performClose(nil)
+        }
 
         let panel = NSOpenPanel()
-        panel.title = "选择要分享的文件或文件夹"
+        panel.title = L10n.text(.pickSendPanelTitle)
+        if let lastDir = shareState.lastSendDirectoryURL {
+            panel.directoryURL = lastDir
+        }
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.resolvesAliases = true
+        panel.center()
 
         NSApp.activate(ignoringOtherApps: true)
         let response = panel.runModal()
         let selectedURL = (response == .OK) ? panel.url : nil
 
         isPresentingFilePicker = false
-        popover.behavior = .transient
 
         if let url = selectedURL {
             shareState.startSharing(url: url)
         }
 
-        // Show the popover cleanly once the modal picker closes (keep focus on QR code).
-        if response == .OK {
+        // Immediately bring the popover back so the QR code screen is visible with no extra click.
+        if response == .OK || wasShown {
             showPopover()
-        }
-        DispatchQueue.main.async { [weak self] in
-            self?.showPopover()
+            DispatchQueue.main.async { [weak self] in
+                self?.showPopover()
+            }
         }
     }
 
     private func presentDirectoryPicker() {
         guard !isPresentingFilePicker else { return }
         isPresentingFilePicker = true
-        popover.behavior = .applicationDefined
+
+        let wasShown = popover.isShown
+        if wasShown {
+            popover.performClose(nil)
+        }
 
         let panel = NSOpenPanel()
-        panel.title = "选择接收文件的保存目录"
+        panel.title = L10n.text(.pickReceiveDirPanelTitle)
         panel.directoryURL = shareState.receiveDirectoryURL
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
+        panel.center()
 
         NSApp.activate(ignoringOtherApps: true)
         let response = panel.runModal()
         let selectedURL = (response == .OK) ? panel.url : nil
 
         isPresentingFilePicker = false
-        popover.behavior = .transient
 
         if let url = selectedURL {
             shareState.setReceiveDirectory(url)
         }
 
-        if response == .OK {
+        if response == .OK || wasShown {
             showPopover()
-        }
-        DispatchQueue.main.async { [weak self] in
-            self?.showPopover()
+            DispatchQueue.main.async { [weak self] in
+                self?.showPopover()
+            }
         }
     }
 }

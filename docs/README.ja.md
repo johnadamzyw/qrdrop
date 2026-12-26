@@ -46,7 +46,7 @@
 
 ## インストールと使い方
 
-1. [Releases](https://github.com/johnadamzyw/qrdrop/releases) から最新の `QRDrop-1.0.3.dmg` をダウンロードします。
+1. [Releases](https://github.com/johnadamzyw/qrdrop/releases) から最新の `QRDrop-1.0.4.dmg` をダウンロードします。
 2. `.dmg` を開き、**QRDrop.app** を **Applications** フォルダにドラッグします。
 3. 現在はローカル ad-hoc 署名（Apple 公証未取得）のため、初回起動時に「開発元を検証できません」または「壊れている」と表示される場合は以下を実行してください：
    ```bash

@@ -46,7 +46,7 @@
 
 ## 安装与使用
 
-1. 前往 [Releases](https://github.com/johnadamzyw/qrdrop/releases) 下载最新的 `QRDrop-1.0.3.dmg`。
+1. 前往 [Releases](https://github.com/johnadamzyw/qrdrop/releases) 下载最新的 `QRDrop-1.0.4.dmg`。
 2. 打开 `.dmg`，将 **QRDrop.app** 拖入 **Applications** 文件夹。
 3. 由于当前 Release 使用本地 ad-hoc 签名（暂未经过 Apple 公证），首次打开若提示「无法验证开发者」或「已损坏」，请在终端执行一次：
    ```bash
@@ -73,12 +73,6 @@ swift test
 ./scripts/build_dmg.sh
 ```
 
-重新生成应用图标（如需修改图标设计）：
-
-```bash
-swift scripts/generate_icon.swift /tmp/AppIcon-1024.png
-```
-
 ## 项目结构
 
 ```text
@@ -98,8 +92,7 @@ qrdrop/
 │   └── icon.png
 ├── scripts/
 │   ├── build_app.sh              # 构建并打包 dist/QRDrop.app
-│   ├── build_dmg.sh              # 构建并打包发布用 .dmg
-│   └── generate_icon.swift       # 生成 C2 矢量应用图标
+│   └── build_dmg.sh              # 构建并打包发布用 .dmg
 ├── Sources/QRDrop/
 │   ├── QRDropApp.swift           # NSStatusItem + NSPopover 入口与菜单栏矢量图标
 │   ├── Models/ShareState.swift   # 状态机、防休眠、空闲超时、文件枚举

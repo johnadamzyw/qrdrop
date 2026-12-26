@@ -1,16 +1,26 @@
 import Foundation
 
 enum UploadPageHTML {
+    private static func jsString(_ value: String) -> String {
+        if let data = try? JSONSerialization.data(withJSONObject: [value], options: []),
+           let arr = String(data: data, encoding: .utf8),
+           arr.count >= 2 {
+            return String(arr.dropFirst().dropLast())
+        }
+        return "\"\""
+    }
+
     static func render(token: String) -> String {
         let escapedToken = LandingPageHTML.escapeHTML(token)
+        let e = LandingPageHTML.escapeHTML
         return """
         <!DOCTYPE html>
-        <html lang="zh-CN">
+        <html lang="\(L10n.current.htmlLang)">
         <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
           <meta name="color-scheme" content="light dark">
-          <title>发送文件到 Mac - QRDrop</title>
+          <title>\(e(L10n.text(.ulPageTitle)))</title>
           <style>
             :root {
               color-scheme: light dark;
@@ -283,14 +293,14 @@ enum UploadPageHTML {
           <div id="ua-overlay" class="ua-overlay" role="dialog" aria-modal="true" aria-labelledby="ua-title">
             <div class="ua-arrow" aria-hidden="true">↗</div>
             <div class="ua-banner">
-              <p id="ua-title" class="ua-title">请在默认浏览器中打开</p>
-              <p class="ua-desc">检测到当前处于微信或支付宝内置浏览器，可能限制大文件上传。<br>请点击右上角 <strong>···</strong> → <strong>在默认浏览器中打开</strong>。</p>
-              <button type="button" class="ua-close" id="ua-dismiss">我知道了</button>
+              <p id="ua-title" class="ua-title">\(e(L10n.text(.uaTitle)))</p>
+              <p class="ua-desc">\(L10n.text(.uaDescUpload))</p>
+              <button type="button" class="ua-close" id="ua-dismiss">\(e(L10n.text(.uaDismiss)))</button>
             </div>
           </div>
 
           <main class="card">
-            <div class="badge">QRDrop · 局域网接收模式</div>
+            <div class="badge">\(e(L10n.text(.ulBadge)))</div>
             <div class="icon-wrap" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -298,8 +308,8 @@ enum UploadPageHTML {
                 <line x1="12" y1="3" x2="12" y2="15"/>
               </svg>
             </div>
-            <h1 class="title">发送文件到 Mac</h1>
-            <p class="meta">支持照片、视频与任意文件，按顺序直传不经云端</p>
+            <h1 class="title">\(e(L10n.text(.ulTitle)))</h1>
+            <p class="meta">\(e(L10n.text(.ulSubtitle)))</p>
 
             <input id="file-picker" class="file-input" type="file" multiple>
             <button type="button" class="btn-primary" id="pick-btn">
@@ -307,16 +317,16 @@ enum UploadPageHTML {
                 <line x1="12" y1="5" x2="12" y2="19"/>
                 <line x1="5" y1="12" x2="19" y2="12"/>
               </svg>
-              <span>选择文件 / 照片</span>
+              <span>\(e(L10n.text(.ulPickButton)))</span>
             </button>
 
-            <section id="queue-wrap" class="queue-wrap hidden" aria-label="上传队列">
-              <div class="queue-header">传输列表（可继续点击上方按钮追加）</div>
+            <section id="queue-wrap" class="queue-wrap hidden" aria-label="queue">
+              <div class="queue-header">\(e(L10n.text(.ulQueueHeader)))</div>
               <div id="queue-list" class="queue-list"></div>
             </section>
 
             <div id="summary" class="summary hidden"></div>
-            <p class="hint">文件将直接写入 Mac 接收目录，同名文件自动重命名防止覆盖</p>
+            <p class="hint">\(e(L10n.text(.ulHint)))</p>
           </main>
 
           <script>
@@ -333,7 +343,22 @@ enum UploadPageHTML {
                 }
               }
 
+              var T = {
+                summary: \(jsString(L10n.text(.ulSummaryTemplate))),
+                waiting: \(jsString(L10n.text(.ulWaiting))),
+                cancel: \(jsString(L10n.text(.ulCancel))),
+                retry: \(jsString(L10n.text(.ulRetry))),
+                success: \(jsString(L10n.text(.ulSuccess))),
+                savedAs: \(jsString(L10n.text(.ulSavedAsPrefix))),
+                cancelled: \(jsString(L10n.text(.ulCancelled))),
+                failed: \(jsString(L10n.text(.ulFailed))),
+                netErr: \(jsString(L10n.text(.ulNetworkError))),
+                interrupted: \(jsString(L10n.text(.ulInterrupted))),
+                unnamed: \(jsString(L10n.text(.ulUnnamed)))
+              };
+
               var UPLOAD_ENDPOINT = "/s/\(escapedToken)/upload";
+              var STATUS_ENDPOINT = "/s/\(escapedToken)/status";
               var picker = document.getElementById("file-picker");
               var pickBtn = document.getElementById("pick-btn");
               var queueWrap = document.getElementById("queue-wrap");
@@ -343,6 +368,18 @@ enum UploadPageHTML {
               var items = [];
               var nextId = 1;
               var activeItem = null;
+
+              setInterval(function () {
+                if (document.hidden || activeItem) return;
+                fetch(STATUS_ENDPOINT, { cache: "no-store" })
+                  .then(function (r) { return r.ok ? r.json() : null; })
+                  .then(function (data) {
+                    if (data && data.mode && data.mode !== "receive") {
+                      location.reload();
+                    }
+                  })
+                  .catch(function () {});
+              }, 2000);
 
               function formatBytes(bytes) {
                 if (bytes < 1024) return bytes + " B";
@@ -360,7 +397,7 @@ enum UploadPageHTML {
                 queueWrap.classList.remove("hidden");
                 summaryEl.classList.remove("hidden");
                 var doneCount = items.filter(function (it) { return it.status === "done"; }).length;
-                summaryEl.textContent = "已成功发送 " + doneCount + " / " + items.length + " 个文件";
+                summaryEl.textContent = T.summary.replace("{done}", doneCount).replace("{total}", items.length);
               }
 
               function renderItem(it) {
@@ -376,7 +413,7 @@ enum UploadPageHTML {
 
                   var nameEl = document.createElement("div");
                   nameEl.className = "item-name";
-                  nameEl.textContent = it.file.name || "未命名文件";
+                  nameEl.textContent = it.file.name || T.unnamed;
 
                   var subEl = document.createElement("div");
                   subEl.className = "item-sub";
@@ -424,34 +461,34 @@ enum UploadPageHTML {
                 it.btnEl.style.display = "inline-block";
 
                 if (it.status === "queued") {
-                  it.subEl.textContent = formatBytes(it.file.size) + " · 等待上传";
-                  it.btnEl.textContent = "取消";
+                  it.subEl.textContent = formatBytes(it.file.size) + " · " + T.waiting;
+                  it.btnEl.textContent = T.cancel;
                   it.btnEl.classList.add("danger");
                   it.fillEl.style.width = "0%";
                 } else if (it.status === "uploading") {
                   var pct = Math.min(100, Math.round(it.progress));
                   var speedStr = it.speedMBps > 0 ? " · " + it.speedMBps.toFixed(2) + " MB/s" : "";
                   it.subEl.textContent = formatBytes(it.file.size) + " · " + pct + "%" + speedStr;
-                  it.btnEl.textContent = "取消";
+                  it.btnEl.textContent = T.cancel;
                   it.btnEl.classList.add("danger");
                   it.fillEl.style.width = pct + "%";
                 } else if (it.status === "done") {
                   var renamed = it.savedName && it.savedName !== it.file.name
-                    ? " · 已保存为 " + it.savedName
-                    : " · 发送成功";
+                    ? " · " + T.savedAs + it.savedName
+                    : " · " + T.success;
                   it.subEl.textContent = formatBytes(it.file.size) + renamed;
                   it.subEl.classList.add("ok");
                   it.btnEl.style.display = "none";
                   it.fillEl.style.width = "100%";
                   it.fillEl.classList.add("done");
                 } else if (it.status === "cancelled") {
-                  it.subEl.textContent = formatBytes(it.file.size) + " · 已取消";
-                  it.btnEl.textContent = "重试";
+                  it.subEl.textContent = formatBytes(it.file.size) + " · " + T.cancelled;
+                  it.btnEl.textContent = T.retry;
                   it.fillEl.style.width = "0%";
                 } else {
-                  it.subEl.textContent = (it.errorText || "上传失败");
+                  it.subEl.textContent = (it.errorText || T.failed);
                   it.subEl.classList.add("err");
-                  it.btnEl.textContent = "重试";
+                  it.btnEl.textContent = T.retry;
                   it.fillEl.style.width = Math.max(5, Math.round(it.progress)) + "%";
                   it.fillEl.classList.add("error");
                 }
@@ -515,7 +552,7 @@ enum UploadPageHTML {
                     it.savedName = parsed.savedName || it.file.name;
                   } else {
                     it.status = "error";
-                    it.errorText = (parsed && parsed.error) ? parsed.error : ("上传失败 (HTTP " + xhr.status + ")");
+                    it.errorText = (parsed && parsed.error) ? parsed.error : (T.failed + " (HTTP " + xhr.status + ")");
                   }
                   renderItem(it);
                   pumpQueue();
@@ -525,7 +562,7 @@ enum UploadPageHTML {
                   it.xhr = null;
                   activeItem = null;
                   it.status = "error";
-                  it.errorText = "网络中断，请检查局域网连接";
+                  it.errorText = T.netErr;
                   renderItem(it);
                   pumpQueue();
                 };
@@ -534,7 +571,7 @@ enum UploadPageHTML {
                   it.xhr = null;
                   activeItem = null;
                   it.status = it.abortedByUser ? "cancelled" : "error";
-                  if (!it.abortedByUser) it.errorText = "上传已中断";
+                  if (!it.abortedByUser) it.errorText = T.interrupted;
                   renderItem(it);
                   pumpQueue();
                 };

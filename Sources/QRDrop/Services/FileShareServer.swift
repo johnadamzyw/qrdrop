@@ -6,7 +6,7 @@ enum FileShareServerEvent: Sendable {
     case downloadStarted
     case bytesTransferred(Int64)
     case downloadFinished
-    case fileDownloaded(name: String, bytes: Int64, isArchive: Bool, isPartial: Bool)
+    case fileDownloaded(clientIP: String, name: String, bytes: Int64, isArchive: Bool, isPartial: Bool)
     case fileReceived(url: URL, name: String, size: Int64)
 }
 
@@ -287,6 +287,24 @@ actor FileShareServer {
         return boundPort
     }
 
+    /// Atomically swap the active mode, token, and event handler without tearing down
+    /// the listening socket when already bound (prevents UI flicker on mode switches).
+    /// Returns the active port, or `nil` if the listener is not currently running.
+    func updateActiveMode(
+        mode: ServerMode,
+        token: String,
+        onEvent: @escaping @Sendable (FileShareServerEvent) -> Void
+    ) -> UInt16? {
+        guard let listener, let port = listener.port?.rawValue, port > 0 else {
+            return nil
+        }
+        registry.cancelAll()
+        self.currentMode = mode
+        self.currentToken = token
+        self.eventHandler = onEvent
+        return port
+    }
+
     func stop() {
         listener?.stateUpdateHandler = nil
         listener?.newConnectionHandler = nil
@@ -385,6 +403,21 @@ actor FileShareServer {
 
         let subPath = String(rawPath.dropFirst(basePrefix.count + 1))
 
+        if subPath == "status" && (method == "GET" || method == "HEAD") {
+            let modeName: String
+            switch mode {
+            case .send: modeName = "send"
+            case .receive: modeName = "receive"
+            }
+            try await sendJSONResponse(
+                connection: connection,
+                statusCode: 200,
+                reason: "OK",
+                object: ["mode": modeName]
+            )
+            return
+        }
+
         switch mode {
         case .receive(let directoryURL):
             if subPath.isEmpty || subPath == "index.html" {
@@ -475,11 +508,13 @@ actor FileShareServer {
                     isHead: isHead
                 )
             } else if subPath == "download" {
+                let isPrefetch = Self.isPrefetchOrPreview(request)
                 try await streamFile(
                     at: fileURL,
                     downloadName: filename,
                     rangeHeader: request.header("range"),
                     isHead: isHead,
+                    isPrefetchOrPreview: isPrefetch,
                     connection: connection,
                     onEvent: onEvent
                 )
@@ -530,11 +565,13 @@ actor FileShareServer {
                 switch PathSecurity.resolveFileURL(rootURL: rootURL, relativePath: decodedRelative) {
                 case .success(let resolvedFileURL):
                     let downloadName = URL(fileURLWithPath: decodedRelative).lastPathComponent
+                    let isPrefetch = Self.isPrefetchOrPreview(request)
                     try await streamFile(
                         at: resolvedFileURL,
                         downloadName: downloadName.isEmpty ? resolvedFileURL.lastPathComponent : downloadName,
                         rangeHeader: request.header("range"),
                         isHead: isHead,
+                        isPrefetchOrPreview: isPrefetch,
                         connection: connection,
                         onEvent: onEvent
                     )
@@ -833,11 +870,18 @@ actor FileShareServer {
         }
     }
 
+    private static func isPrefetchOrPreview(_ request: ParsedHTTPRequest) -> Bool {
+        request.header("purpose")?.lowercased().contains("prefetch") == true ||
+        request.header("sec-purpose")?.lowercased().contains("prefetch") == true ||
+        request.header("x-purpose")?.lowercased().contains("preview") == true
+    }
+
     private static func streamFile(
         at fileURL: URL,
         downloadName: String,
         rangeHeader: String?,
         isHead: Bool,
+        isPrefetchOrPreview: Bool,
         connection: NWConnection,
         onEvent: @escaping @Sendable (FileShareServerEvent) -> Void
     ) async throws {
@@ -895,7 +939,9 @@ actor FileShareServer {
             return
         }
 
-        let isPartial = (statusCode == 206)
+        let isFullRange = (statusCode == 206 && startOffset == 0 && contentLength == totalSize)
+        let isPartial = (statusCode == 206 && !isFullRange)
+        let isRangeProbe = (statusCode == 206 && startOffset == 0 && contentLength <= 65_536 && totalSize > contentLength)
         extraHeaders.append(("Content-Length", "\(contentLength)"))
         let headerData = buildHeader(statusCode: statusCode, reason: reason, headers: extraHeaders)
         try await send(headerData, on: connection)
@@ -905,7 +951,10 @@ actor FileShareServer {
         }
 
         if contentLength == 0 {
-            onEvent(.fileDownloaded(name: downloadName, bytes: 0, isArchive: false, isPartial: isPartial))
+            if !isPrefetchOrPreview {
+                let clientIP = Self.clientAddress(of: connection)
+                onEvent(.fileDownloaded(clientIP: clientIP, name: downloadName, bytes: 0, isArchive: false, isPartial: isPartial))
+            }
             return
         }
 
@@ -935,8 +984,9 @@ actor FileShareServer {
             onEvent(.bytesTransferred(sentCount))
         }
 
-        if sentTotal == contentLength {
-            onEvent(.fileDownloaded(name: downloadName, bytes: sentTotal, isArchive: false, isPartial: isPartial))
+        if sentTotal == contentLength && !isRangeProbe && !isPrefetchOrPreview {
+            let clientIP = Self.clientAddress(of: connection)
+            onEvent(.fileDownloaded(clientIP: clientIP, name: downloadName, bytes: sentTotal, isArchive: false, isPartial: isPartial))
         }
     }
 
@@ -988,7 +1038,24 @@ actor FileShareServer {
         }
 
         try await send(Data("0\r\n\r\n".utf8), on: connection)
-        onEvent(.fileDownloaded(name: zipFilename, bytes: archiveBytes, isArchive: true, isPartial: false))
+        let clientIP = Self.clientAddress(of: connection)
+        onEvent(.fileDownloaded(clientIP: clientIP, name: zipFilename, bytes: archiveBytes, isArchive: true, isPartial: false))
+    }
+
+    private static func clientAddress(of connection: NWConnection) -> String {
+        if case .hostPort(let host, _) = connection.endpoint {
+            switch host {
+            case .ipv4(let addr):
+                return "\(addr)"
+            case .ipv6(let addr):
+                return "\(addr)"
+            case .name(let name, _):
+                return name
+            @unknown default:
+                return "unknown"
+            }
+        }
+        return "unknown"
     }
 
     // MARK: - Low-level HTTP / NWConnection Helpers

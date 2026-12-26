@@ -46,7 +46,7 @@
 
 ## Instalación y uso
 
-1. Descarga `QRDrop-1.0.3.dmg` desde [Releases](https://github.com/johnadamzyw/qrdrop/releases).
+1. Descarga `QRDrop-1.0.4.dmg` desde [Releases](https://github.com/johnadamzyw/qrdrop/releases).
 2. Abre el `.dmg` y arrastra **QRDrop.app** a **Aplicaciones**.
 3. Como la compilación actual usa firma ad-hoc local (sin notarización de Apple), si macOS muestra *"no se puede verificar"* o *"está dañado"*, ejecuta una vez:
    ```bash
