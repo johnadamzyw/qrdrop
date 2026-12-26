@@ -150,6 +150,23 @@ final class FileShareServerTests: XCTestCase {
         }
     }
 
+    private final class DownloadEventRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var events: [(name: String, bytes: Int64, isArchive: Bool, isPartial: Bool)] = []
+
+        func record(name: String, bytes: Int64, isArchive: Bool, isPartial: Bool) {
+            lock.lock()
+            events.append((name, bytes, isArchive, isPartial))
+            lock.unlock()
+        }
+
+        func snapshot() -> [(name: String, bytes: Int64, isArchive: Bool, isPartial: Bool)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return events
+        }
+    }
+
     func testRootAndInvalidTokenReturn404AndLandingPageAndDownloadWork() async throws {
         // Create a >256KB file (400 KB) to exercise multiple 128 KB streaming chunks.
         let payloadSize = 400 * 1024 + 137
@@ -162,9 +179,15 @@ final class FileShareServerTests: XCTestCase {
         let server = FileShareServer()
 
         let byteCounter = ByteCounter()
+        let downloadRecorder = DownloadEventRecorder()
         let port = try await server.start(item: item, token: token) { event in
-            if case .bytesTransferred(let count) = event {
+            switch event {
+            case .bytesTransferred(let count):
                 byteCounter.add(count)
+            case .fileDownloaded(let name, let bytes, let isArchive, let isPartial):
+                downloadRecorder.record(name: name, bytes: bytes, isArchive: isArchive, isPartial: isPartial)
+            default:
+                break
             }
         }
         defer {
@@ -242,6 +265,16 @@ final class FileShareServerTests: XCTestCase {
         XCTAssertEqual(head.headers["content-length"], "\(payload.count)")
         XCTAssertTrue(head.decodedBody.isEmpty)
 
+        // Verify download record count: 1 full + 3 Range (206), HEAD excluded
+        let records = downloadRecorder.snapshot()
+        XCTAssertEqual(records.count, 4)
+        XCTAssertEqual(records[0].name, "测试 文件.bin")
+        XCTAssertEqual(records[0].bytes, Int64(payload.count))
+        XCTAssertFalse(records[0].isPartial)
+        XCTAssertFalse(records[0].isArchive)
+        XCTAssertTrue(records[1].isPartial)
+        XCTAssertEqual(records[1].bytes, 200)
+
         await server.stop()
     }
 
@@ -268,7 +301,12 @@ final class FileShareServerTests: XCTestCase {
         let item = try ShareState.inspectItem(at: folder)
         let token = "Fold1234"
         let server = FileShareServer()
-        let port = try await server.start(item: item, token: token)
+        let folderDownloads = DownloadEventRecorder()
+        let port = try await server.start(item: item, token: token) { event in
+            if case .fileDownloaded(let name, let bytes, let isArchive, let isPartial) = event {
+                folderDownloads.record(name: name, bytes: bytes, isArchive: isArchive, isPartial: isPartial)
+            }
+        }
         defer {
             Task { await server.stop() }
         }
@@ -353,6 +391,14 @@ final class FileShareServerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: extractDir.appendingPathComponent("alpha.txt")), alphaData)
         XCTAssertEqual(try Data(contentsOf: extractDir.appendingPathComponent("docs/说明.txt")), chineseData)
         XCTAssertFalse(FileManager.default.fileExists(atPath: extractDir.appendingPathComponent("evil-link.txt").path))
+
+        let folderRecords = folderDownloads.snapshot()
+        XCTAssertEqual(folderRecords.count, 2)
+        XCTAssertEqual(folderRecords[0].name, "说明.txt")
+        XCTAssertFalse(folderRecords[0].isArchive)
+        XCTAssertEqual(folderRecords[1].name, "分享目录.zip")
+        XCTAssertTrue(folderRecords[1].isArchive)
+        XCTAssertEqual(folderRecords[1].bytes, Int64(zipData.count))
 
         await server.stop()
     }

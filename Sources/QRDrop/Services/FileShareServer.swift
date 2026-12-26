@@ -6,6 +6,7 @@ enum FileShareServerEvent: Sendable {
     case downloadStarted
     case bytesTransferred(Int64)
     case downloadFinished
+    case fileDownloaded(name: String, bytes: Int64, isArchive: Bool, isPartial: Bool)
     case fileReceived(url: URL, name: String, size: Int64)
 }
 
@@ -894,11 +895,17 @@ actor FileShareServer {
             return
         }
 
+        let isPartial = (statusCode == 206)
         extraHeaders.append(("Content-Length", "\(contentLength)"))
         let headerData = buildHeader(statusCode: statusCode, reason: reason, headers: extraHeaders)
         try await send(headerData, on: connection)
 
-        guard !isHead, contentLength > 0 else {
+        guard !isHead else {
+            return
+        }
+
+        if contentLength == 0 {
+            onEvent(.fileDownloaded(name: downloadName, bytes: 0, isArchive: false, isPartial: isPartial))
             return
         }
 
@@ -910,6 +917,7 @@ actor FileShareServer {
 
         try fileHandle.seek(toOffset: UInt64(startOffset))
 
+        var sentTotal: Int64 = 0
         var remaining = contentLength
         while remaining > 0 {
             try Task.checkCancellation()
@@ -923,7 +931,12 @@ actor FileShareServer {
             try await send(data, on: connection)
             let sentCount = Int64(data.count)
             remaining -= sentCount
+            sentTotal += sentCount
             onEvent(.bytesTransferred(sentCount))
+        }
+
+        if sentTotal == contentLength {
+            onEvent(.fileDownloaded(name: downloadName, bytes: sentTotal, isArchive: false, isPartial: isPartial))
         }
     }
 
@@ -959,6 +972,7 @@ actor FileShareServer {
         onEvent(.downloadStarted)
         defer { onEvent(.downloadFinished) }
 
+        var archiveBytes: Int64 = 0
         try await ZipStreamProvider.streamStoreArchive(rootURL: rootURL, entries: files) { chunk in
             guard !chunk.isEmpty else { return }
             let chunkHeader = Data("\(String(chunk.count, radix: 16))\r\n".utf8)
@@ -968,10 +982,13 @@ actor FileShareServer {
             frame.append(chunk)
             frame.append(chunkFooter)
             try await send(frame, on: connection)
-            onEvent(.bytesTransferred(Int64(chunk.count)))
+            let count = Int64(chunk.count)
+            archiveBytes += count
+            onEvent(.bytesTransferred(count))
         }
 
         try await send(Data("0\r\n\r\n".utf8), on: connection)
+        onEvent(.fileDownloaded(name: zipFilename, bytes: archiveBytes, isArchive: true, isPartial: false))
     }
 
     // MARK: - Low-level HTTP / NWConnection Helpers

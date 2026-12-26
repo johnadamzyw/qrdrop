@@ -22,6 +22,25 @@ struct ReceivedFileEntry: Identifiable, Hashable, Sendable {
     }
 }
 
+struct SentDownloadEntry: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let name: String
+    let size: Int64
+    let isArchive: Bool
+    let isPartial: Bool
+    let downloadedAt: Date
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
+    var badgeText: String? {
+        if isArchive { return "ZIP" }
+        if isPartial { return "分段" }
+        return nil
+    }
+}
+
 struct SharedFileEntry: Identifiable, Hashable, Sendable {
     let relativePath: String
     let size: Int64
@@ -89,6 +108,7 @@ final class ShareState: ObservableObject {
     @Published private(set) var sharedItem: SharedItem?
     @Published private(set) var receiveDirectoryURL: URL
     @Published private(set) var receivedFiles: [ReceivedFileEntry] = []
+    @Published private(set) var downloadRecords: [SentDownloadEntry] = []
     @Published private(set) var token: String = ""
     @Published private(set) var port: UInt16 = 0
     @Published private(set) var isRunning: Bool = false
@@ -339,6 +359,20 @@ final class ShareState: ObservableObject {
         }
     }
 
+    func clearReceivedFiles() {
+        receivedFiles.removeAll()
+        if mode == .receive && activeDownloads == 0 {
+            totalBytesTransferred = 0
+        }
+    }
+
+    func clearDownloadRecords() {
+        downloadRecords.removeAll()
+        if mode == .send && activeDownloads == 0 {
+            totalBytesTransferred = 0
+        }
+    }
+
     private func handleServerEvent(_ event: FileShareServerEvent) {
         lastActivityDate = Date()
         switch event {
@@ -350,6 +384,16 @@ final class ShareState: ObservableObject {
             totalBytesTransferred += count
         case .downloadFinished:
             activeDownloads = max(0, activeDownloads - 1)
+        case .fileDownloaded(let name, let bytes, let isArchive, let isPartial):
+            let entry = SentDownloadEntry(
+                id: UUID(),
+                name: name,
+                size: bytes,
+                isArchive: isArchive,
+                isPartial: isPartial,
+                downloadedAt: Date()
+            )
+            downloadRecords.insert(entry, at: 0)
         case .fileReceived(let url, let name, let size):
             let entry = ReceivedFileEntry(
                 id: UUID(),

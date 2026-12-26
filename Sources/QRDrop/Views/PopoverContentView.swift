@@ -148,7 +148,7 @@ struct PopoverContentView: View {
     // MARK: - Send Mode: Active Sharing
 
     private func activeShareContent(item: SharedItem) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 7) {
             HStack(spacing: 8) {
                 Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
                     .font(.system(size: 16))
@@ -172,28 +172,95 @@ struct PopoverContentView: View {
                 .buttonStyle(.borderless)
                 .font(.system(size: 11, weight: .medium))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
             .background(Color.secondary.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            qrCodeSection(size: 180)
+            qrCodeSection(size: 124)
             interfacePickerRow
 
             HStack(spacing: 0) {
-                statCell(title: "活跃下载", value: "\(state.activeDownloads)")
-                Divider().frame(height: 22)
+                statCell(title: "活跃", value: "\(state.activeDownloads)")
+                Divider().frame(height: 20)
+                statCell(title: "下载次数", value: "\(state.downloadRecords.count)")
+                Divider().frame(height: 20)
                 statCell(title: "已传输", value: state.formattedTransferredBytes)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .background(Color.secondary.opacity(0.07))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            // Download Records List
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("下载记录 (\(state.downloadRecords.count))")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    if !state.downloadRecords.isEmpty {
+                        Button("清空") {
+                            state.clearDownloadRecords()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.red)
+                        .help("清空下载记录")
+                    }
+                }
+                .padding(.horizontal, 2)
+
+                if state.downloadRecords.isEmpty {
+                    Text("手机扫码下载完成后会记录在这里")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(Color.secondary.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(state.downloadRecords) { entry in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.accentColor)
+                                    Text(entry.name)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .foregroundColor(.primary)
+                                    if let badge = entry.badgeText {
+                                        Text(badge)
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundColor(.secondary)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(Color.secondary.opacity(0.15))
+                                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    }
+                                    Spacer(minLength: 4)
+                                    Text(entry.formattedSize)
+                                        .font(.system(size: 10))
+                                        .foregroundColor(.secondary)
+                                        .monospacedDigit()
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Color.secondary.opacity(0.07))
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                        }
+                    }
+                    .frame(height: 68)
+                }
+            }
 
             Button(role: .destructive, action: { state.stopSharing() }) {
                 Label("停止分享", systemImage: "stop.circle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3)
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
@@ -241,7 +308,9 @@ struct PopoverContentView: View {
                 interfacePickerRow
 
                 HStack(spacing: 0) {
-                    statCell(title: "活跃上传", value: "\(state.activeDownloads)")
+                    statCell(title: "活跃", value: "\(state.activeDownloads)")
+                    Divider().frame(height: 20)
+                    statCell(title: "已接收数", value: "\(state.receivedFiles.count)")
                     Divider().frame(height: 20)
                     statCell(title: "已接收", value: state.formattedTransferredBytes)
                 }
@@ -274,6 +343,15 @@ struct PopoverContentView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(.secondary)
                     Spacer()
+                    if !state.receivedFiles.isEmpty {
+                        Button("清空") {
+                            state.clearReceivedFiles()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.red)
+                        .help("仅清空列表记录，不会删除已保存的文件")
+                    }
                 }
                 .padding(.horizontal, 2)
 

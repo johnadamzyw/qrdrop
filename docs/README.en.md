@@ -46,7 +46,7 @@
 
 ## Installation & Usage
 
-1. Download the latest `QRDrop-1.0.2.dmg` from [Releases](https://github.com/johnadamzyw/qrdrop/releases).
+1. Download the latest `QRDrop-1.0.3.dmg` from [Releases](https://github.com/johnadamzyw/qrdrop/releases).
 2. Open the `.dmg` and drag **QRDrop.app** into **Applications**.
 3. Because current releases are ad-hoc signed (not yet Apple notarized), if macOS shows *"cannot be verified"* or *"is damaged"* on first launch, run:
    ```bash
