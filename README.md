@@ -1,0 +1,99 @@
+<p align="center">
+  <img src="assets/icon.png" width="128" height="128" alt="QRDrop Logo" />
+</p>
+
+<h1 align="center">QRDrop</h1>
+
+<p align="center">
+  轻量级 macOS 菜单栏局域网扫码传文件工具 · 零云端 · 零第三方依赖
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS%2013%2B-blue?style=flat-square" alt="macOS 13+" />
+  <img src="https://img.shields.io/badge/swift-5.9%2B-orange?style=flat-square" alt="Swift 5.9+" />
+  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License" />
+</p>
+
+---
+
+## 简介
+
+**QRDrop** 是一款原生 Swift / SwiftUI 开发的 macOS 顶部菜单栏工具。拖入任意文件或文件夹（或通过选择框打开），立即在局域网启动临时 HTTP 服务并生成高清二维码，手机扫码即可高速下载，不经任何云端服务器。
+
+## 核心特性
+
+- **零外部依赖**：基于 Apple 原生 `Network.framework` (`NWListener`)、`CoreImage`、`AppKit` 与 `SwiftUI` 构建，Release 体积约 **1.3 MB**。
+- **文件 & 文件夹双模式**
+  - **单文件分享**：`128 KB` 分块流式读取（低内存占用），完整支持 HTTP `Range`（`206 Partial Content`、`416`、`HEAD`）与 RFC 5987 中文文件名下载头。
+  - **文件夹分享**：落地页展示完整文件列表与大小，支持逐个下载，或通过 `/s/<token>/archive.zip` **纯内存流式输出 ZIP Store（仅归档不压缩）**，不在磁盘生成临时 `.zip` 文件。
+- **移动端落地页优化**：内嵌响应式 HTML（暗色/亮色自适应，无外部 CDN），自动检测微信（`MicroMessenger`）与支付宝（`AlipayClient`）内置浏览器并提示在默认浏览器中打开。
+- **网卡探测与防休眠**：自动通过 `getifaddrs` 枚举活跃 IPv4 网卡（优先级 `en0` > `en1` > 私有网段），支持下拉切换并实时刷新二维码；分享期间自动防止系统休眠，支持「空闲 10 分钟自动关闭服务」。
+- **安全防护**：每次分享随机生成 8 位 Token（`/s/<token>/`），严格校验路径标准化与软链接边界（含悬空软链接），阻止路径穿越与越权访问（返回 `403`）。
+
+## 安装与使用
+
+1. 前往 [Releases](https://github.com/johnadamzyw/qrdrop/releases) 下载最新的 `QRDrop-1.0.0.dmg`。
+2. 打开 `.dmg`，将 **QRDrop.app** 拖入 **Applications** 文件夹。
+3. 由于当前 Release 使用本地 ad-hoc 签名（暂未经过 Apple 公证），首次打开若提示「无法验证开发者」或「已损坏」，请在终端执行一次：
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/QRDrop.app
+   ```
+   或在 **系统设置 → 隐私与安全性** 中点击「仍要打开」。
+4. 首次开始分享时，如 macOS 询问是否允许本地网络 / 传入网络连接，点击「允许」。
+5. 点击顶部菜单栏 QRDrop 图标，拖入或选择文件 / 文件夹，手机扫码即可下载。
+
+## 本地构建与测试
+
+环境要求：macOS 13.0+，Swift 5.9+（Xcode 或 Command Line Tools）。
+
+```bash
+# 运行单元与回环集成测试
+swift test
+
+# 编译并组装 dist/QRDrop.app
+./scripts/build_app.sh
+
+# 打包发布用 dist/QRDrop-<version>.dmg（自动尝试 Universal 通用二进制）
+./scripts/build_dmg.sh
+```
+
+重新生成应用图标（如需修改图标设计）：
+
+```bash
+swift scripts/generate_icon.swift /tmp/AppIcon-1024.png
+```
+
+## 项目结构
+
+```text
+qrdrop/
+├── Package.swift
+├── LICENSE
+├── README.md
+├── assets/
+│   ├── AppIcon.icns
+│   └── icon.png
+├── scripts/
+│   ├── build_app.sh              # 构建并打包 dist/QRDrop.app
+│   ├── build_dmg.sh              # 构建并打包发布用 .dmg
+│   └── generate_icon.swift       # 生成 C2 矢量应用图标
+├── Sources/QRDrop/
+│   ├── QRDropApp.swift           # NSStatusItem + NSPopover 入口与菜单栏矢量图标
+│   ├── Models/ShareState.swift   # 状态机、防休眠、空闲超时、文件枚举
+│   ├── Services/
+│   │   ├── NetworkInterfaceService.swift
+│   │   ├── QRCodeGenerator.swift
+│   │   ├── PathSecurity.swift
+│   │   ├── ZipStreamProvider.swift
+│   │   └── FileShareServer.swift
+│   ├── Templates/LandingPageHTML.swift
+│   └── Views/PopoverContentView.swift
+└── Tests/QRDropTests/
+    ├── PathSecurityTests.swift
+    ├── ContentDispositionTests.swift
+    └── FileShareServerTests.swift
+```
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源，允许任何形式的免费使用、修改、分发与商用。
