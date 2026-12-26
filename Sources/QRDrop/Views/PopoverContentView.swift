@@ -203,7 +203,7 @@ struct PopoverContentView: View {
     // MARK: - Receive Mode
 
     private var receiveContent: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 7) {
             // Save Directory Bar
             HStack(spacing: 6) {
                 Image(systemName: "folder.fill")
@@ -237,7 +237,7 @@ struct PopoverContentView: View {
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             if state.isRunning {
-                qrCodeSection(size: 142)
+                qrCodeSection(size: 124)
                 interfacePickerRow
 
                 HStack(spacing: 0) {
@@ -314,7 +314,7 @@ struct PopoverContentView: View {
                             }
                         }
                     }
-                    .frame(height: 82)
+                    .frame(height: 68)
                 }
             }
 

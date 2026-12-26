@@ -26,6 +26,10 @@
 
 ---
 
+<p align="center">
+  <img src="../assets/screenshots-overview.png" width="760" alt="Aperçu de QRDrop en modes Envoyer et Recevoir" />
+</p>
+
 ## Présentation
 
 **QRDrop** est une application macOS native (Swift / SwiftUI) résidant dans la barre de menus pour des **transferts bidirectionnels en réseau local par QR code entre Mac et mobile**. Glissez-déposez un fichier ou un dossier pour générer un QR code de téléchargement, ou passez en mode **Recevoir** pour envoyer photos, vidéos et fichiers depuis votre téléphone directement vers votre Mac—sans aucun serveur cloud.

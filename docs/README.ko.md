@@ -26,6 +26,10 @@
 
 ---
 
+<p align="center">
+  <img src="../assets/screenshots-overview.png" width="760" alt="QRDrop 보내기 및 받기 모드 미리보기" />
+</p>
+
 ## 소개
 
 **QRDrop**은 Swift / SwiftUI로 제작된 네이티브 macOS 메뉴 막대 앱으로, **Mac ⇄ 스마트폰 간 LAN QR 코드 양방향 파일 전송**을 지원합니다. 파일이나 폴더를 끌어다 놓아 QR 코드로 다운로드하거나, **수신** 모드로 전환해 스마트폰의 사진·동영상·임의 파일을 Mac으로 직접 전송할 수 있으며 클라우드 서버를 전혀 거치지 않습니다.

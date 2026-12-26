@@ -26,6 +26,10 @@
 
 ---
 
+<p align="center">
+  <img src="../assets/screenshots-overview.png" width="760" alt="QRDrop 發送模式與接收模式介面預覽" />
+</p>
+
 ## 簡介
 
 **QRDrop** 是一款原生 Swift / SwiftUI 開發的 macOS 頂部選單列工具，支援 **Mac ⇄ 手機區域網路掃碼雙向傳輸**：拖入任意檔案或資料夾即可產生 QR Code 供手機下載，切換至「接收檔案」模式即可讓手機掃碼將相片、影片與任意檔案直接傳回 Mac，全程不經過任何雲端伺服器。

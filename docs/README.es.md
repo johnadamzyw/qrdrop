@@ -26,6 +26,10 @@
 
 ---
 
+<p align="center">
+  <img src="../assets/screenshots-overview.png" width="760" alt="Vista previa de QRDrop en modos Enviar y Recibir" />
+</p>
+
 ## Descripción
 
 **QRDrop** es una aplicación nativa de Swift / SwiftUI para la barra de menús de macOS que permite **transferencias bidireccionales de archivos por LAN mediante código QR entre Mac y móviles**. Arrastra cualquier archivo o carpeta para generar un QR de descarga o cambia al modo **Recibir** para subir fotos, vídeos y archivos desde tu teléfono directamente al Mac, sin servidores en la nube.
